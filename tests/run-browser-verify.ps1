@@ -2,7 +2,7 @@
 # Drives local Chrome over CDP on port 9343 (no installs) and always stops that Chrome afterwards.
 # Logs, screenshots and results go to scratch\ (git-ignored).
 #
-# Server: a server already answering HTTP 200 on the port for both /aiu-dj-player/ and
+# Server: a server already answering HTTP 200 on the port for both /aiu-dj-player-beta/ and
 # /aiu-zur-visualizer/ is reused and left running. If the port is closed, tests\static-server.mjs is
 # started from the parent folder (it serves the two sibling project folders only) and stopped at the
 # end. A server on the port that does not serve both folders is never stopped here: the script exits 3.
@@ -59,14 +59,14 @@ node tests/make-fixtures.mjs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Stop-DebugChrome
-$deckUrl = "http://127.0.0.1:$Port/aiu-dj-player/index.html"
+$deckUrl = "http://127.0.0.1:$Port/aiu-dj-player-beta/index.html"
 $zurUrl = "http://127.0.0.1:$Port/aiu-zur-visualizer/"
 $server = $null
 if (Test-PortOpen $Port) {
   $deckStatus = Get-HttpStatus $deckUrl
   $zurStatus = Get-HttpStatus $zurUrl
   if ($deckStatus -ne 200 -or $zurStatus -ne 200) {
-    Write-Error "Port $Port is in use, but its server answers $deckStatus for /aiu-dj-player/ and $zurStatus for /aiu-zur-visualizer/ (both must be 200). Stop it, or pass -Port."
+    Write-Error "Port $Port is in use, but its server answers $deckStatus for /aiu-dj-player-beta/ and $zurStatus for /aiu-zur-visualizer/ (both must be 200). Stop it, or pass -Port."
     exit 3
   }
   Write-Output "Reusing the server on port $Port (HTTP 200 for both folders)."

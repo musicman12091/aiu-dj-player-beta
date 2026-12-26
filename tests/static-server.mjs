@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Minimal static server for browser verification and for showing the deck locally. It serves two
 // project folders, laid out the way GitHub Pages lays them out, and nothing else on the PC:
-//   /aiu-dj-player/        this repo
+//   /aiu-dj-player-beta/   this repo
 //   /aiu-zur-visualizer/   the sibling ZUR repo (..\aiu-zur-visualizer), so the deck's stage frame
 //                          (../aiu-zur-visualizer/) loads same-origin, as it does on github.io
 // Usage: node tests/static-server.mjs [port]
@@ -12,7 +12,7 @@ import { join, normalize, extname } from 'node:path';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const port = Number(process.argv[2] || process.env.PORT || 8765);
-const BASE = '/aiu-dj-player/';
+const BASE = '/aiu-dj-player-beta/';
 const MOUNTS = [
   { base: BASE, dir: root },
   { base: '/aiu-zur-visualizer/', dir: fileURLToPath(new URL('../../aiu-zur-visualizer/', import.meta.url)) }

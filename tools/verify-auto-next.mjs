@@ -42,16 +42,16 @@ async function boot(browser, tracks, hooks) {
   });
   await page.goto(DECK, { waitUntil: 'domcontentloaded' });
   await page.evaluate(function (payload) {
-    localStorage.setItem('aiu_a57_dj_deck_v2', JSON.stringify({
+    localStorage.setItem('aiu_beta_a57_dj_deck_v2', JSON.stringify({
       activeTab: 'queued', nowPlaying: payload.nowPlaying || null, submissionsOpen: true, tracks: payload.tracks
     }));
-    localStorage.setItem('aiu_visualizer', 'off');
-    localStorage.removeItem('aiu_auto_advance');
-    if (payload.cache) localStorage.setItem('aiu_resolve_cache_v2', JSON.stringify(payload.cache));
-    else localStorage.removeItem('aiu_resolve_cache_v2');
-    localStorage.setItem('aiu_worker_url', payload.worker);
-    localStorage.removeItem('aiu_host_key');
-    localStorage.removeItem('aiu_sync_meta');
+    localStorage.setItem('aiu_beta_visualizer', 'off');
+    localStorage.removeItem('aiu_beta_auto_advance');
+    if (payload.cache) localStorage.setItem('aiu_beta_resolve_cache_v2', JSON.stringify(payload.cache));
+    else localStorage.removeItem('aiu_beta_resolve_cache_v2');
+    localStorage.setItem('aiu_beta_worker_url', payload.worker);
+    localStorage.removeItem('aiu_beta_host_key');
+    localStorage.removeItem('aiu_beta_sync_meta');
   }, { tracks: tracks, worker: (hooks && hooks.worker) || 'http://127.0.0.1:9', cache: hooks && hooks.cache, nowPlaying: hooks && hooks.nowPlaying });
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForSelector('#btnAdvanceNext');

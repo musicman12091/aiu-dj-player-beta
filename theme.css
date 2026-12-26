@@ -276,11 +276,11 @@ body.stage-off #zur-stage-frame { visibility: hidden; pointer-events: none; }
 .deck-brand-badge {
   position: relative;
   display: inline-flex; align-items: center; justify-content: center;
-  width: 34px; height: 34px; margin: 0; border-radius: 0.55rem; flex: 0 0 auto;
+  min-width: 42px; height: 34px; padding: 0 5px; margin: 0; border-radius: 0.55rem; flex: 0 0 auto;
   background-color: #0D0F15;
   border: 1px solid var(--ax-gold);
   color: var(--ax-gold-hi);
-  font-size: 11px; font-weight: 900; letter-spacing: 0.04em; line-height: 1;
+  font-size: 9.5px; font-weight: 900; letter-spacing: 0.03em; line-height: 1.05; text-align: center;
   box-shadow: var(--ax-bevel);
 }
 .hw-on-air-dot {
@@ -331,7 +331,7 @@ body.stage-focus .zone-b {
   /* ZUR's HUD is open (index.html sets body.zur-hud-open): the Left Player moves aside. Transform only,
      so the players keep running; the height gives back the 28px it moved down. */
   body.zur-hud-open .deck-rail-left {
-    transform: translate3d(276px, 28px, 0);
+    transform: translate3d(418px, 28px, 0);
     max-height: calc(100vh - 52px);
   }
   .deck-rail-fill { flex: 1 1 auto; min-height: 0; }
@@ -342,7 +342,7 @@ body.stage-focus .zone-b {
   .deck-rail .playlist-row .flex-wrap > .flex-wrap { display: contents; }
   .deck-rail .playlist-row [data-action="remove"] { margin-left: auto; }
   .deck-rail :is(.playlist-row, .history-row) :is(button, a.tap) { min-width: 34px; padding: 0 0.5rem; }
-  .deck-brand-badge { width: 30px; height: 30px; font-size: 10px; }
+  .deck-brand-badge { width: 42px; min-width: 42px; height: 30px; padding: 0 3px; font-size: 8.5px; }
   .deck-rail .cover-art-lg { width: 48px; height: 48px; }
   .deck-rail .cover-art-md { width: 40px; height: 40px; }
   .deck-rail .hw-btn { padding: 0 0.55rem; font-size: 11px; }

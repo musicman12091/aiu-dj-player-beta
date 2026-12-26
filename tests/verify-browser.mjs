@@ -19,7 +19,7 @@ const repo = fileURLToPath(new URL('../', import.meta.url));
 const argPort = process.argv.indexOf('--port');
 const PORT = Number(argPort > -1 ? process.argv[argPort + 1] : 8765);
 const ORIGIN = 'http://127.0.0.1:' + PORT;
-const BASE = ORIGIN + '/aiu-dj-player/';
+const BASE = ORIGIN + '/aiu-dj-player-beta/';
 const DEBUG_PORT = 9343;
 const CHROME = process.env.CHROME || 'google-chrome';
 // DECK_GPU=d3d11 drives Chrome with ANGLE on Direct3D 11 (hardware GPU) instead of --disable-gpu.
@@ -498,21 +498,21 @@ function seedState() {
   };
 }
 const LEGACY = {
-  aiu_a57_dj_spike_state_v1: JSON.stringify({ queue: [{ id: 'old1', url: 'https://suno.com/song/' + U(8) }], history: ['x'] }),
-  aiu_suno_playback_deck: JSON.stringify({ playlist: [U(9)], played: [U(8)] }),
-  aiu_guest_requests: JSON.stringify([{ id: 'req1', title: 'My request', at: Date.now() }]),
-  aiu_submit_draft_v1: JSON.stringify({ url: 'https://youtu.be/dQw4w9WgXcQ', title: 'draft', artist: '', note: '' })
+  aiu_beta_a57_dj_spike_state_v1: JSON.stringify({ queue: [{ id: 'old1', url: 'https://suno.com/song/' + U(8) }], history: ['x'] }),
+  aiu_beta_suno_playback_deck: JSON.stringify({ playlist: [U(9)], played: [U(8)] }),
+  aiu_beta_guest_requests: JSON.stringify([{ id: 'req1', title: 'My request', at: Date.now() }]),
+  aiu_beta_submit_draft_v1: JSON.stringify({ url: 'https://youtu.be/dQw4w9WgXcQ', title: 'draft', artist: '', note: '' })
 };
-const KEEP = { unrelated_app_key: 'keep-me', aiu_resolve_cache_v2: '{}', aiu_worker_url: 'https://aiu-dj-worker.musicman12091.workers.dev' };
-const LIST_KEYS = ['aiu_a57_dj_deck_v2'].concat(Object.keys(LEGACY));
+const KEEP = { unrelated_app_key: 'keep-me', aiu_beta_resolve_cache_v2: '{}', aiu_beta_worker_url: 'https://aiu-dj-worker.musicman12091.workers.dev' };
+const LIST_KEYS = ['aiu_beta_a57_dj_deck_v2'].concat(Object.keys(LEGACY));
 
 async function seed() {
   await navigate(BASE + '__seed');
-  const data = Object.assign({}, LEGACY, KEEP, { aiu_a57_dj_deck_v2: JSON.stringify(seedState()) });
+  const data = Object.assign({}, LEGACY, KEEP, { aiu_beta_a57_dj_deck_v2: JSON.stringify(seedState()) });
   await evaluate('(() => { localStorage.clear(); sessionStorage.clear(); const d = ' + JSON.stringify(data) + '; for (const k in d) localStorage.setItem(k, d[k]); return true; })()');
 }
 const stateExpr = '(() => { const s = window.__aiuDeck.getState(); return { tracks: s.tracks.length, np: s.nowPlaying && s.nowPlaying.id, cue: s.preCue && s.preCue.id, played: s.tracks.filter((t) => t.status === "played").map((t) => t.id), queued: s.tracks.filter((t) => t.status === "queued").map((t) => t.id), ended: !!window.__aiuDeck.player.embedEnded, endedReason: window.__aiuDeck.player.endedReason || null, src: document.getElementById("sunoEmbedFrame").getAttribute("src"), auto: window.__aiuDeck.autoNext() }; })()';
-const keysExpr = '(() => { const o = {}; for (const k of ' + JSON.stringify(LIST_KEYS.concat(Object.keys(KEEP), ['aiu_auto_next_v2'])) + ') o[k] = localStorage.getItem(k); return o; })()';
+const keysExpr = '(() => { const o = {}; for (const k of ' + JSON.stringify(LIST_KEYS.concat(Object.keys(KEEP), ['aiu_beta_auto_next_v2'])) + ') o[k] = localStorage.getItem(k); return o; })()';
 
 // ---------- deck scenario ----------
 async function deckScenario(vp) {
@@ -539,7 +539,7 @@ async function deckScenario(vp) {
   const framesAfterRefresh = await evaluate('[...document.querySelectorAll("iframe")].map((f) => f.getAttribute("src"))');
   check(G, 'd2 no autoplay after refresh', framesAfterRefresh.every((s) => !/autoplay=1/.test(s || '')) && embedLoads.slice(embedsBefore).every((e) => !/autoplay=1/.test(e.url)), framesAfterRefresh);
   check(G, 'd3 Auto-Next defaults OFF (Pause on End) and toggle is visible',
-    (await evaluate('window.__aiuDeck.autoNext() === false && document.getElementById("btnAutoToggle").getAttribute("aria-pressed") === "false" && window.__probe.visible(document.getElementById("btnAutoToggle")) && localStorage.getItem("aiu_auto_next_v2") === null')));
+    (await evaluate('window.__aiuDeck.autoNext() === false && document.getElementById("btnAutoToggle").getAttribute("aria-pressed") === "false" && window.__probe.visible(document.getElementById("btnAutoToggle")) && localStorage.getItem("aiu_beta_auto_next_v2") === null')));
 
   // (b) v5.1 broadcast header + (f) contrast on every tab
   const hdrCheck = await evaluate(`(() => {
@@ -598,7 +598,7 @@ async function deckScenario(vp) {
   // (d) Auto-Next ON advances, then stops at the end of the queue
   phase = G + '/auto-next';
   await click('#btnAutoToggle');
-  const persisted = await evaluate('localStorage.getItem("aiu_auto_next_v2")');
+  const persisted = await evaluate('localStorage.getItem("aiu_beta_auto_next_v2")');
   await click('#btnAdvanceNext');
   await until('window.__aiuDeck.getState().nowPlaying.id === "trk_seed_2"', 4000);
   st = await evaluate(stateExpr);
@@ -632,11 +632,11 @@ async function deckScenario(vp) {
   st = await evaluate(stateExpr);
   let keys = await evaluate(keysExpr);
   const domCounts = await evaluate('["countQueued","countPlayed","countFailed"].map((id) => document.getElementById(id).textContent.trim())');
-  const storedNow = keys.aiu_a57_dj_deck_v2 ? JSON.parse(keys.aiu_a57_dj_deck_v2) : null;
+  const storedNow = keys.aiu_beta_a57_dj_deck_v2 ? JSON.parse(keys.aiu_beta_a57_dj_deck_v2) : null;
   check(G, 'c3 confirmed Reset clears memory, current + N-1 keys and the UI; stops playback',
     st.tracks === 0 && !st.np && !st.cue && st.src === 'about:blank' && Object.keys(LEGACY).every((k) => keys[k] === null) && (!storedNow || (storedNow.tracks.length === 0 && !storedNow.nowPlaying)) && domCounts.every((c) => c === '0'),
-    { tracks: st.tracks, src: st.src, currentKey: keys.aiu_a57_dj_deck_v2 === null ? 'removed' : 'empty', legacyCleared: Object.keys(LEGACY).filter((k) => keys[k] === null).length + '/' + Object.keys(LEGACY).length, domCounts });
-  check(G, 'c4 unrelated keys and settings untouched', Object.keys(KEEP).every((k) => keys[k] === KEEP[k]) && keys.aiu_auto_next_v2 === 'on', Object.keys(KEEP));
+    { tracks: st.tracks, src: st.src, currentKey: keys.aiu_beta_a57_dj_deck_v2 === null ? 'removed' : 'empty', legacyCleared: Object.keys(LEGACY).filter((k) => keys[k] === null).length + '/' + Object.keys(LEGACY).length, domCounts });
+  check(G, 'c4 unrelated keys and settings untouched', Object.keys(KEEP).every((k) => keys[k] === KEEP[k]) && keys.aiu_beta_auto_next_v2 === 'on', Object.keys(KEEP));
   contrast.push(await evaluate('window.__probe.contrast()'));
   await navigate(BASE + 'index.html');
   await sleep(1000);
@@ -664,7 +664,7 @@ async function hostDropperScenario(vp) {
   await viewport(vp);
   await navigate(BASE + '__seed');
   // Deliberately NO host key (Read-only mode) to prove local drops and YouTube work without a host key.
-  await evaluate('localStorage.clear(); sessionStorage.clear(); localStorage.setItem("aiu_worker_url", "https://aiu-dj-worker.musicman12091.workers.dev"); true');
+  await evaluate('localStorage.clear(); sessionStorage.clear(); localStorage.setItem("aiu_beta_worker_url", "https://aiu-dj-worker.musicman12091.workers.dev"); true');
   const errBefore = errors.length;
   await navigate(BASE + 'index.html');
   await sleep(800);
@@ -792,7 +792,7 @@ async function hostDropperScenario(vp) {
     liveBeforeReset >= 1 && liveAfterReset === 0, { before: liveBeforeReset, after: liveAfterReset });
 
   // Reload resilience: seed an expired local file track in localStorage and reload -> dropped gracefully, 0 errors
-  await evaluate('(() => { localStorage.setItem("aiu_a57_dj_deck_v2", JSON.stringify({ activeTab: "queued", nowPlaying: { id: "trk_dead", songUuid: "file-dead", trackType: "file", title: "Gone" }, preCue: null, tracks: [{ id: "trk_dead", songUuid: "file-dead", trackType: "file", title: "Gone", artist: "Local Audio", status: "queued" }, { id: "trk_yt_keep", songUuid: "yt-dQw4w9WgXcQ", trackType: "youtube", youtubeId: "dQw4w9WgXcQ", title: "Kept YT", artist: "YouTube", status: "queued" }] })); return true; })()');
+  await evaluate('(() => { localStorage.setItem("aiu_beta_a57_dj_deck_v2", JSON.stringify({ activeTab: "queued", nowPlaying: { id: "trk_dead", songUuid: "file-dead", trackType: "file", title: "Gone" }, preCue: null, tracks: [{ id: "trk_dead", songUuid: "file-dead", trackType: "file", title: "Gone", artist: "Local Audio", status: "queued" }, { id: "trk_yt_keep", songUuid: "yt-dQw4w9WgXcQ", trackType: "youtube", youtubeId: "dQw4w9WgXcQ", title: "Kept YT", artist: "YouTube", status: "queued" }] })); return true; })()');
   await navigate(BASE + 'index.html');
   await sleep(600);
   await installProbes();
@@ -813,7 +813,7 @@ async function v5AfterpartyScenario(vp) {
   phase = G;
   await viewport(vp);
   await navigate(BASE + '__seed');
-  await evaluate('(() => { localStorage.clear(); sessionStorage.clear(); localStorage.setItem("aiu_worker_url", "https://aiu-dj-worker.musicman12091.workers.dev"); localStorage.setItem("aiu_a57_dj_deck_v2", JSON.stringify({ activeTab: "incoming", nowPlaying: null, preCue: null, tracks: [{ id: "old_inc", songUuid: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", title: "Stale Pending", artist: "@Old", status: "incoming", durationSeconds: NaN }, { id: "old_blob", songUuid: "file-old_blob", trackType: "file", title: "Expired Blob", artist: "Local Audio", status: "queued" }] })); return true; })()');
+  await evaluate('(() => { localStorage.clear(); sessionStorage.clear(); localStorage.setItem("aiu_beta_worker_url", "https://aiu-dj-worker.musicman12091.workers.dev"); localStorage.setItem("aiu_beta_a57_dj_deck_v2", JSON.stringify({ activeTab: "incoming", nowPlaying: null, preCue: null, tracks: [{ id: "old_inc", songUuid: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", title: "Stale Pending", artist: "@Old", status: "incoming", durationSeconds: NaN }, { id: "old_blob", songUuid: "file-old_blob", trackType: "file", title: "Expired Blob", artist: "Local Audio", status: "queued" }] })); return true; })()');
   const errBefore = errors.length;
   const wcBefore = workerCalls.length;
   await navigate(BASE + 'index.html');
@@ -984,7 +984,7 @@ async function submitScenario(vp) {
   await sleep(150);
   await setUrl(suno[0]);
   await click('#upClear');
-  const cleared = await evaluate('({ url: document.getElementById("upUrl").value, file: document.getElementById("upFile").files.length, live: window.__submitPage.liveObjectUrls, send: !document.getElementById("upSend").disabled, draft: localStorage.getItem("aiu_submit_draft_v1") })');
+  const cleared = await evaluate('({ url: document.getElementById("upUrl").value, file: document.getElementById("upFile").files.length, live: window.__submitPage.liveObjectUrls, send: !document.getElementById("upSend").disabled, draft: localStorage.getItem("aiu_beta_submit_draft_v1") })');
   check(G, 'e11 Clear empties link, file and preview; Send disabled again', cleared.url === '' && cleared.file === 0 && cleared.live === 0 && !cleared.send && cleared.draft === null, cleared);
 
   // Button colours: explicit, never opacity-dimmed (pointer moved off so no hover state)
@@ -1100,7 +1100,7 @@ async function v51KintsugiScenario(vp) {
       svgCount: svgs.length,
       svgBadCount: svgBad.length,
       copyIdleDisabled,
-      swHasV6: swText.includes('aiu-deck-shell-v8'),
+      swHasV6: swText.includes('aiu-beta-deck-shell-v8'),
       swHasTex: swText.includes('./assets/obsidian-bg.webp'),
       hasLeadingAssets
     };
@@ -1304,7 +1304,7 @@ const ZUR_FALLBACK = 'https://musicman12091.github.io/aiu-zur-visualizer/';
 const ZUR_DEFAULT = PORT === 8765 ? '../aiu-zur-visualizer/' : ZUR_FALLBACK;
 const ZUR_STAGE_ORIGIN = PORT === 8765 ? ORIGIN : ZUR_ORIGIN;
 const ZUR_ALLOW = 'autoplay; microphone; display-capture; fullscreen; screen-wake-lock';
-const HUD_SHIFT = 'matrix(1, 0, 0, 1, 276, 28)'; // translate3d(276px, 28px, 0)
+const HUD_SHIFT = 'matrix(1, 0, 0, 1, 418, 28)'; // translate3d(418px, 28px, 0)
 // DECK_ZUR=real (default with DECK_GPU=d3d11) also runs the alpha-zur scenarios against the real sibling ZUR repo.
 const ZUR_REAL = (process.env.DECK_ZUR || (GPU_MODE === 'd3d11' ? 'real' : 'stub')).toLowerCase() === 'real';
 const alphaDir = resolve(repo, 'scratch/alpha');
@@ -1418,21 +1418,22 @@ const HUD_EXPR = `(() => {
   const r = left.getBoundingClientRect(); const z = window.__aiuDeck.zur(); const R = window.__alphaRefs;
   const sameDom = !!R && R.rail === left && R.suno === document.getElementById('sunoEmbedFrame') && R.audio === document.getElementById('nativeAudioPlayer') && R.cueFrame === document.getElementById('sunoPreCueFrame') &&
     R.cue === document.getElementById('preCueSlot') && R.add === document.getElementById('addTrackSection') && R.suno.isConnected && R.audio.isConnected && R.suno.getAttribute('src') === R.sunoSrc && frame.getAttribute('src') === R.stageSrc;
-  const mid = document.elementFromPoint(document.documentElement.clientWidth / 2, innerHeight / 2);
+  const midX = document.documentElement.clientWidth >= 900 ? Math.round((Math.max(316, Math.round(r.right)) + document.documentElement.clientWidth - 316) / 2) : Math.round(document.documentElement.clientWidth / 2);
+  const mid = document.elementFromPoint(midX, innerHeight / 2);
   return { hud, open: z.hudOpen, same: z.sameOrigin, watching: z.watching, bodyOpen: document.body.classList.contains('zur-hud-open'), pressed: document.getElementById('btnZurHud').getAttribute('aria-pressed'),
     transform: getComputedStyle(left).transform, at: [Math.round(r.left), Math.round(r.top)], maxHeight: getComputedStyle(left).maxHeight, sameDom, centre: mid ? (mid.id || mid.tagName.toLowerCase()) : null };
 })()`;
 // Same-origin stage: ZUR's .control-hud is hidden once on frame load, then followed by a MutationObserver.
-// A real click on the stage (>= 900px: the screen centre is free) or the ZUR HUD pill opens it, and the
-// Left Player moves by translate3d(276px, 28px, 0); closing brings it back. Below 900px nothing shifts.
+// A real click on the stage (>= 900px: the gap between the rails is free) or the ZUR HUD pill opens it, and the
+// Left Player moves by translate3d(418px, 28px, 0); closing brings it back. Below 900px nothing shifts.
 async function zurHudChecks(G, vp, tag, shotName) {
   const wide = vp !== 'mobile';
   const size = await evaluate('({ w: document.documentElement.clientWidth, h: innerHeight })');
-  const cx = Math.round(size.w / 2), cy = Math.round(size.h / 2);
+  const cx = wide ? Math.round((734 + size.w - 316) / 2) : Math.round(size.w / 2), cy = Math.round(size.h / 2);
   const hudSeen = (s) => !!s.hud && typeof s.hud === 'object';
   const closed = (s) => hudSeen(s) && !s.hud.shown && s.hud.hidden && !s.open && !s.bodyOpen && s.pressed === 'false' && s.transform === 'none' && s.sameDom === true && (!wide || (s.at[0] === 12 && s.at[1] === 12));
   const opened = (s) => hudSeen(s) && s.hud.shown && !s.hud.hidden && s.open && s.bodyOpen && s.pressed === 'true' && s.sameDom === true &&
-    (wide ? s.transform === HUD_SHIFT && s.at[0] === 12 + 276 && s.at[1] === 12 + 28 && s.maxHeight === (size.h - 52) + 'px' : s.transform === 'none');
+    (wide ? s.transform === HUD_SHIFT && s.at[0] === 12 + 418 && s.at[1] === 12 + 28 && s.maxHeight === (size.h - 52) + 'px' : s.transform === 'none');
   // After an input: wait for the deck to see the HUD state, let the Left Player's transition finish, sample.
   const sample = async (open) => {
     const t0 = Date.now();
@@ -1451,7 +1452,7 @@ async function zurHudChecks(G, vp, tag, shotName) {
     if (shotName) await alphaShot(shotName);
     await clickAt(cx, cy);
     const c1 = await sample(false);
-    check(G, tag + '2 centre click reaches #zur-stage-frame and toggles ZUR HUD; Left Player shifts by translate3d(276px, 28px, 0) and returns to (0, 0); Zone A DOM identity === true',
+    check(G, tag + '2 centre click reaches #zur-stage-frame and toggles ZUR HUD; Left Player shifts by translate3d(418px, 28px, 0) and returns to (0, 0); Zone A DOM identity === true',
       boot.centre === 'zur-stage-frame' && opened(o1) && timely(o1) && o1.centre === 'zur-stage-frame' && closed(c1) && timely(c1), { open: o1, closed: c1 });
   }
   await click('#btnZurHud');
@@ -1555,12 +1556,12 @@ async function alphaDeckScenario(vp) {
   const bright = [];
 
   // N-1 state intact (localStorage; the deck keeps nothing in IndexedDB)
-  const n1Expr = '(() => { const s = window.__aiuDeck.getState(); return { ids: s.tracks.map((t) => t.id + ":" + t.status), np: s.nowPlaying && s.nowPlaying.id, legacy: ' + JSON.stringify(Object.keys(LEGACY)) + '.map((k) => localStorage.getItem(k)), keep: ' + JSON.stringify(Object.keys(KEEP)) + '.map((k) => localStorage.getItem(k)), auto: window.__aiuDeck.autoNext(), autoKey: localStorage.getItem("aiu_auto_next_v2") }; })()';
+  const n1Expr = '(() => { const s = window.__aiuDeck.getState(); return { ids: s.tracks.map((t) => t.id + ":" + t.status), np: s.nowPlaying && s.nowPlaying.id, legacy: ' + JSON.stringify(Object.keys(LEGACY)) + '.map((k) => localStorage.getItem(k)), keep: ' + JSON.stringify(Object.keys(KEEP)) + '.map((k) => localStorage.getItem(k)), auto: window.__aiuDeck.autoNext(), autoKey: localStorage.getItem("aiu_beta_auto_next_v2") }; })()';
   const n1ok = (n) => JSON.stringify(n.ids) === JSON.stringify(expectIds) && n.np === 'trk_seed_0' &&
     n.legacy.every((v, i) => v === LEGACY[Object.keys(LEGACY)[i]]) && n.keep.every((v, i) => v === KEEP[Object.keys(KEEP)[i]]) && n.auto === false && n.autoKey === null;
   const n1 = await evaluate(n1Expr);
   const frames0 = await evaluate('[...document.querySelectorAll("iframe")].map((f) => f.id + "=" + f.getAttribute("src"))');
-  check(G, 'n1 N-1 queue / history / legacy keys restored intact; Auto-Next OFF (aiu_auto_next_v2 unset); no autoplay on load',
+  check(G, 'n1 N-1 queue / history / legacy keys restored intact; Auto-Next OFF (aiu_beta_auto_next_v2 unset); no autoplay on load',
     n1ok(n1) && frames0.every((s) => !/autoplay=1/.test(s)) && embedLoads.every((e) => !/autoplay=1/.test(e.url) || !e.phase.startsWith(G)), { ids: n1.ids, auto: n1.auto, frames: frames0 });
 
   // Stage frame + zones + palette
@@ -1756,7 +1757,7 @@ async function alphaDeckScenario(vp) {
   await click('#btnStageToggle');
   await sleep(300);
   await settle('#leftPlayerRail');
-  const offExpr = `(() => ({ src: document.getElementById('zur-stage-frame').getAttribute('src'), off: document.body.classList.contains('stage-off'), pressed: document.getElementById('btnStageToggle').getAttribute('aria-pressed'), label: document.getElementById('btnStageToggle').textContent.trim(), pillsDisabled: [...document.querySelectorAll('#zurPills .zur-pill')].every((b) => b.disabled), hudDisabled: document.getElementById('btnZurHud').disabled, hudOpen: document.body.classList.contains('zur-hud-open') || window.__aiuDeck.zur().hudOpen, leftTransform: getComputedStyle(document.getElementById('leftPlayerRail')).transform, key: localStorage.getItem('aiu_zur_stage_v1'), visibility: getComputedStyle(document.getElementById('zur-stage-frame')).visibility, framePointer: getComputedStyle(document.getElementById('zur-stage-frame')).pointerEvents, send: window.__aiuDeck.sendZurCommand('nextLook') }))()`;
+  const offExpr = `(() => ({ src: document.getElementById('zur-stage-frame').getAttribute('src'), off: document.body.classList.contains('stage-off'), pressed: document.getElementById('btnStageToggle').getAttribute('aria-pressed'), label: document.getElementById('btnStageToggle').textContent.trim(), pillsDisabled: [...document.querySelectorAll('#zurPills .zur-pill')].every((b) => b.disabled), hudDisabled: document.getElementById('btnZurHud').disabled, hudOpen: document.body.classList.contains('zur-hud-open') || window.__aiuDeck.zur().hudOpen, leftTransform: getComputedStyle(document.getElementById('leftPlayerRail')).transform, key: localStorage.getItem('aiu_beta_zur_stage_v1'), visibility: getComputedStyle(document.getElementById('zur-stage-frame')).visibility, framePointer: getComputedStyle(document.getElementById('zur-stage-frame')).pointerEvents, send: window.__aiuDeck.sendZurCommand('nextLook') }))()`;
   const off = await evaluate(offExpr);
   contrast.push(await evaluate(contrastExpr()));
   await evaluate('window.scrollTo(0, 0); true');
@@ -1780,7 +1781,7 @@ async function alphaDeckScenario(vp) {
 
   // ?zurUrl= override (local origin allowed), a cross-origin stage, and rejection of a non-https override
   phase = G + '/override';
-  const localStage = ORIGIN + '/aiu-dj-player/__seed';
+  const localStage = ORIGIN + '/aiu-dj-player-beta/__seed';
   await navigate(BASE + 'index.html?zurUrl=' + encodeURIComponent(localStage));
   await sleep(600);
   await installProbes();
@@ -1805,7 +1806,7 @@ async function alphaDeckScenario(vp) {
   const ovBad = await evaluate('document.getElementById("zur-stage-frame").getAttribute("src")');
   check(G, 's5 ?zurUrl= override loads as given (no #embed=stage) and posts to its own origin; non-https overrides fall back to the default stage',
     ov.src === localStage && ov.targetOrigin === ORIGIN && xSrc.src === ZUR_FALLBACK && xSrc.targetOrigin === ZUR_ORIGIN && ovBad === ZUR_DEFAULT, { override: ov, crossOrigin: xSrc, rejected: ovBad });
-  check(G, 's6 cross-origin stage: ZUR HUD pill toggles the Left Player shift itself (' + (vp === 'mobile' ? 'state only below 900px' : 'translate3d(276px, 28px, 0) and back') + '); Zone A DOM identity === true',
+  check(G, 's6 cross-origin stage: ZUR HUD pill toggles the Left Player shift itself (' + (vp === 'mobile' ? 'state only below 900px' : 'translate3d(418px, 28px, 0) and back') + '); Zone A DOM identity === true',
     x0.hud === 'x-origin' && !x0.same && !x0.watching && !x0.open && x0.transform === 'none' &&
     x1.open && x1.bodyOpen && x1.pressed === 'true' && x1.transform === (vp === 'mobile' ? 'none' : HUD_SHIFT) && x1.sameDom === true &&
     !x2.open && !x2.bodyOpen && x2.pressed === 'false' && x2.transform === 'none' && x2.sameDom === true, { boot: x0, open: x1, closed: x2 });
@@ -1891,7 +1892,7 @@ async function alphaZurRealScenario(vp) {
     const allBright = mergeContrast(bright);
     check(G, 'w2 text contrast >= 6.1:1 even with the brightest ZUR pixel (#DBDBDB) behind the rails',
       allBright.failures.length === 0, { textNodesChecked: allBright.checked, minRatio: allBright.min, minAt: allBright.minAt, failures: allBright.failures.slice(0, 6) });
-    const keys = await evaluate('(() => { const s = window.__aiuDeck.getState(); return { tracks: s.tracks.length, np: s.nowPlaying && s.nowPlaying.id, deckKey: !!localStorage.getItem("aiu_a57_dj_deck_v2"), keep: localStorage.getItem("unrelated_app_key") }; })()');
+    const keys = await evaluate('(() => { const s = window.__aiuDeck.getState(); return { tracks: s.tracks.length, np: s.nowPlaying && s.nowPlaying.id, deckKey: !!localStorage.getItem("aiu_beta_a57_dj_deck_v2"), keep: localStorage.getItem("unrelated_app_key") }; })()');
     check(G, 'n deck state untouched by the same-origin ZUR page (queue, Now Playing, unrelated keys)', keys.tracks === seedState().tracks.filter((t) => t.status !== 'incoming').length && keys.np === 'trk_seed_0' && keys.deckKey && keys.keep === 'keep-me', keys);
     await sleep(400);
     const mine = errors.slice(errBefore);

@@ -179,11 +179,18 @@
       // Live Worker. A #worker= link still overrides this on a device.
       const DEFAULT_WORKER_URL = 'https://aiu-dj-worker.musicman12091.workers.dev';
       const LS = {
-        worker: 'aiu_worker_url',
-        name: 'aiu_guest_name',
-        pin: 'aiu_guest_pin',
-        owner: 'aiu_guest_owner',
-        mine: 'aiu_guest_requests'
+        worker: 'aiu_beta_worker_url',
+        name: 'aiu_beta_guest_name',
+        pin: 'aiu_beta_guest_pin',
+        owner: 'aiu_beta_guest_owner',
+        mine: 'aiu_beta_guest_requests'
+      };
+      const LEGACY_LS = {
+        aiu_beta_worker_url: 'aiu_worker_url',
+        aiu_beta_guest_name: 'aiu_guest_name',
+        aiu_beta_guest_pin: 'aiu_guest_pin',
+        aiu_beta_guest_owner: 'aiu_guest_owner',
+        aiu_beta_guest_requests: 'aiu_guest_requests'
       };
       const POLL_MS = 30000;
       const FRESH_MS = 3 * 60 * 1000;
@@ -197,7 +204,10 @@
 
       function lsGet(k) {
         try {
-          return localStorage.getItem(k);
+          const v = localStorage.getItem(k);
+          if (v !== null) return v;
+          const legacy = LEGACY_LS[k];
+          return legacy ? localStorage.getItem(legacy) : null;
         } catch (err) {
           return null;
         }
@@ -288,8 +298,14 @@
       }
 
       function signOut() {
-        lsSet(LS.pin, null);
-        lsSet(LS.owner, null);
+        let hasLegacyPin = false;
+        let hasLegacyOwner = false;
+        try {
+          hasLegacyPin = localStorage.getItem(LEGACY_LS[LS.pin]) !== null;
+          hasLegacyOwner = localStorage.getItem(LEGACY_LS[LS.owner]) !== null;
+        } catch (err) { /* ignore */ }
+        lsSet(LS.pin, hasLegacyPin ? '' : null);
+        lsSet(LS.owner, hasLegacyOwner ? '' : null);
         $('inPin').value = '';
         renderWho();
         render();

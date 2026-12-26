@@ -143,10 +143,12 @@ test('v5.1: guest page stays locked down (no AIU/Underground); host deck carries
   assert.doesNotMatch(themeCss, /["'(]\/assets\//);
   assert.doesNotMatch(sw, /["'(]\/assets\//);
   assert.doesNotMatch(deckPage, /backdrop-blur/);
-  // Routing and storage identifiers are intentionally unchanged.
+  // Routing stays relative ./; storage write keys are isolated under aiu_beta_* with read-only aiu_* fallbacks.
   assert.equal(manifest.start_url, './index.html');
   assert.equal(manifest.scope, './');
-  assert.match(indexHtml, /const STORAGE_KEY = 'aiu_a57_dj_deck_v2';/);
+  assert.match(deckPage, /<title>DJ Deck v5\.1 BETA<\/title>/);
+  assert.match(indexHtml, /const STORAGE_KEY = 'aiu_beta_a57_dj_deck_v2';/);
+  assert.match(indexHtml, /const LEGACY_STORAGE_KEY = 'aiu_a57_dj_deck_v2';/);
 });
 
 test('v5.1: shared theme, reset modal, Auto-Next default OFF, sw cache v8 + obsidian texture', () => {
@@ -161,7 +163,8 @@ test('v5.1: shared theme, reset modal, Auto-Next default OFF, sw cache v8 + obsi
   assert.match(indexHtml, /let autoAdvance = false;/);
   assert.match(indexHtml, /autoAdvance = lsGet\(SETTINGS\.autoNext\) === 'on';/);
   assert.match(indexHtml, /a\.loop = false;/);
-  assert.match(sw, /const CACHE = 'aiu-deck-shell-v8';/);
+  assert.match(sw, /const CACHE = 'aiu-beta-deck-shell-v8';/);
+  assert.match(sw, /key\.startsWith\('aiu-beta-deck-shell-'\) && key !== CACHE/);
   assert.match(sw, /\.\/assets\/obsidian-bg\.webp/);
 });
 
@@ -191,9 +194,11 @@ test('v4.2: guest page has no way back to the deck and no developer wording', ()
   assert.match(uploader, /URL\.revokeObjectURL\(previewUrl\)/);
 });
 
-test('v4.2: no hard-coded /aiu-dj-player/ paths in the app files', () => {
+test('v5.1 beta: relative ./ paths only (no hard-coded /aiu-dj-player-beta/ paths in the app files)', () => {
+  const prodSubpath = new RegExp('/aiu-dj-' + 'player/');
   for (const [name, text] of [['index.html', indexHtml], ['submit.html', submitHtml], ['sw.js', sw], ['manifest.json', JSON.stringify(manifest)]]) {
-    assert.doesNotMatch(text, /\/aiu-dj-player\//, name);
+    assert.doesNotMatch(text, /\/aiu-dj-player-beta\//, name);
+    assert.doesNotMatch(text, prodSubpath, name);
   }
 });
 
@@ -335,7 +340,7 @@ test('alpha: edge rails, click-through centre, no top bar and no centre grid', (
   }
   assert.match(wide, /\.deck-rail-left \{ left: 12px; \}/);
   assert.match(wide, /\.deck-rail-right \{ right: 12px; \}/);
-  assert.match(rule(wide, '  body.zur-hud-open .deck-rail-left'), /transform: translate3d\(276px, 28px, 0\);/);
+  assert.match(rule(wide, '  body.zur-hud-open .deck-rail-left'), /transform: translate3d\(418px, 28px, 0\);/);
   assert.doesNotMatch(alpha.slice(0, wideAt), /zur-hud-open/, 'the HUD shift only applies from 900px up');
   // Markup: no header bar, no two-column grid; one shell holding the two rails.
   assert.match(page, /<main id="deckMain" class="deck-shell">/);
@@ -355,6 +360,7 @@ test('alpha: edge rails, click-through centre, no top bar and no centre grid', (
   assert.ok(head, 'rail header inside the Left Player');
   const headIds = [...head[1].matchAll(/<(?:h1|button)[^>]*?(?:id="(\w+)"|class="(deck-brand-badge)")/g)].map((m) => m[1] || m[2]);
   assert.deepEqual(headIds, ['deck-brand-badge', 'btnStageToggle', 'btnZurHud', 'btnStageFocus', 'btnReset']);
+  assert.match(head[1], /<span aria-hidden="true">v5\.1 BETA<\/span>/);
   assert.match(head[1], />ZUR HUD<\/button>/);
   assert.match(head[1], />Focus \(H\)<\/button>/);
   for (const id of ['nowPlayingSection', 'sunoEmbedFrame', 'nativeAudioPlayer', 'preCueSlot', 'btnAutoToggle', 'btnPauseResume', 'btnAdvanceNext', 'btnCopyChatLink', 'addTrackSection', 'inputSunoUrl', 'hostDropZone']) {
@@ -459,22 +465,61 @@ test('alpha: COPY CHAT LINK is synchronous (writeText + execCommand), 1.4 s flas
   assert.doesNotMatch(indexHtml, /copyTextSyncBranch|flashCopiedGold/);
 });
 
-test('alpha: contracts kept (clean titles, Auto-Next OFF aiu_auto_next_v2, loop=false, no autoplay, N-1 keys)', () => {
-  assert.match(indexHtml, /autoNext: 'aiu_auto_next_v2'/);
+test('beta: shared-origin isolation (aiu_beta_* write keys, read-only aiu_* fallbacks, 0 zur_state_ mutations, scoped sw eviction)', () => {
+  assert.match(indexHtml, /autoNext: 'aiu_beta_auto_next_v2'/);
+  assert.match(indexHtml, /aiu_beta_auto_next_v2: 'aiu_auto_next_v2'/);
   assert.match(indexHtml, /let autoAdvance = false;/);
   assert.match(indexHtml, /a\.loop = false;/);
-  assert.match(indexHtml, /const STORAGE_KEY = 'aiu_a57_dj_deck_v2';/);
-  for (const k of ['aiu_a57_dj_spike_state_v1', 'aiu_suno_playback_deck', 'aiu_guest_requests', 'aiu_submit_draft_v1']) assert.ok(indexHtml.includes("'" + k + "'"), k);
+  assert.match(indexHtml, /const STORAGE_KEY = 'aiu_beta_a57_dj_deck_v2';/);
+  assert.match(indexHtml, /const LEGACY_STORAGE_KEY = 'aiu_a57_dj_deck_v2';/);
+  assert.match(indexHtml, /const CACHE_KEY = 'aiu_beta_resolve_cache_v2';/);
+  assert.match(indexHtml, /const LEGACY_CACHE_KEY = 'aiu_resolve_cache_v2';/);
+  assert.match(indexHtml, /const OLD_CACHE_KEYS = \['aiu_beta_resolve_cache_v1'\];/);
+  for (const k of ['aiu_beta_a57_dj_spike_state_v1', 'aiu_beta_suno_playback_deck', 'aiu_beta_guest_requests', 'aiu_beta_submit_draft_v1']) {
+    assert.ok(indexHtml.includes("'" + k + "'"), k);
+  }
+  for (const k of ['aiu_a57_dj_spike_state_v1', 'aiu_suno_playback_deck', 'aiu_guest_requests', 'aiu_submit_draft_v1']) {
+    assert.ok(indexHtml.includes("'" + k + "'"), 'legacy fallback key ' + k);
+  }
   assert.doesNotMatch(outsideCompiledCss(indexHtml).replace(/<script[\s\S]*?<\/script>/g, ''), /\ssrc="[^"]*autoplay=1/);
-  assert.match(indexHtml, /stage: 'aiu_zur_stage_v1'/);
-  assert.doesNotMatch(indexHtml.slice(indexHtml.indexOf('const RESET_KEYS'), indexHtml.indexOf('];', indexHtml.indexOf('const RESET_KEYS'))), /aiu_zur_stage_v1/);
+  assert.match(indexHtml, /stage: 'aiu_beta_zur_stage_v1'/);
+  assert.match(indexHtml, /aiu_beta_zur_stage_v1: 'aiu_zur_stage_v1'/);
+  const resetBlock = indexHtml.slice(indexHtml.indexOf('const RESET_KEYS'), indexHtml.indexOf('];', indexHtml.indexOf('const RESET_KEYS')));
+  assert.doesNotMatch(resetBlock, /zur_stage_v1/);
+  for (const prodKey of ['aiu_a57_dj_deck_v2', 'aiu_a57_dj_spike_state_v1', 'aiu_suno_playback_deck', 'aiu_guest_requests', 'aiu_submit_draft_v1']) {
+    assert.equal(resetBlock.includes("'" + prodKey + "'"), false, 'RESET_KEYS must never delete production ' + prodKey);
+  }
+  // submit.html & submit-uploader.js write only aiu_beta_* keys with read-only aiu_* fallbacks.
+  for (const k of ['aiu_beta_worker_url', 'aiu_beta_guest_name', 'aiu_beta_guest_pin', 'aiu_beta_guest_owner', 'aiu_beta_guest_requests']) {
+    assert.ok(submitHtml.includes("'" + k + "'"), 'submit.html beta key ' + k);
+  }
+  const uploader = readFileSync(new URL('../submit-uploader.js', import.meta.url), 'utf8');
+  assert.match(uploader, /var DRAFT_KEY = 'aiu_beta_submit_draft_v1';/);
+  assert.match(uploader, /var LEGACY_DRAFT_KEY = 'aiu_submit_draft_v1';/);
+  assert.doesNotMatch(uploader, /removeItem\(LEGACY_DRAFT_KEY\)|setItem\(LEGACY_DRAFT_KEY/);
+  // Never touch ZUR zur_state_* keys.
+  const slotsJs = readFileSync(new URL('../deck-slots.js', import.meta.url), 'utf8');
+  for (const [name, text] of [['index.html', indexHtml], ['submit.html', submitHtml], ['submit-uploader.js', uploader], ['deck-slots.js', slotsJs], ['sw.js', sw]]) {
+    assert.doesNotMatch(text, /zur_state_/, name);
+  }
+  // Scoped cache eviction simulation: only stale aiu-beta-deck-shell-* caches are evicted.
+  const CACHE = 'aiu-beta-deck-shell-v8';
+  const shouldEvict = (key) => key.startsWith('aiu-beta-deck-shell-') && key !== CACHE;
+  assert.equal(shouldEvict('aiu-beta-deck-shell-v7'), true);
+  assert.equal(shouldEvict('aiu-beta-deck-shell-v8'), false);
+  assert.equal(shouldEvict('aiu-deck-shell-v8'), false);
+  assert.equal(shouldEvict('zur-stage-cache-v1'), false);
 });
 
-test('alpha: service worker bumped to v8, relative ./ shell, every shell file exists', () => {
+test('beta: service worker bumped to aiu-beta-deck-shell-v8, relative ./ shell, every shell file exists, 0 UTF-8 BOM', () => {
   const shell = [...sw.matchAll(/'(\.\/[^']+)'/g)].map((m) => m[1]);
   assert.ok(shell.length >= 10, 'shell list parsed');
   for (const p of shell) assert.ok(existsSync(new URL('../' + p.slice(2), import.meta.url)), 'sw.js shell entry missing: ' + p);
   assert.doesNotMatch(sw, /musicman12091\.github\.io|aiu-zur-visualizer/);
+  for (const rel of ['index.html', 'submit.html', 'submit-uploader.js', 'theme.css', 'deck-slots.js', 'manifest.json', 'sw.js', 'README.md']) {
+    const buf = readFileSync(new URL('../' + rel, import.meta.url));
+    assert.notEqual(buf.subarray(0, 3).toString('hex'), 'efbbbf', rel + ' must not have a UTF-8 BOM');
+  }
   const gitignore = readFileSync(new URL('../.gitignore', import.meta.url), 'utf8');
   assert.match(gitignore, /^scratch\/\s*$/m);
   assert.match(gitignore, /^node_modules\/\s*$/m);

@@ -7,7 +7,8 @@
 (function () {
   'use strict';
 
-  var DRAFT_KEY = 'aiu_submit_draft_v1';
+  var DRAFT_KEY = 'aiu_beta_submit_draft_v1';
+  var LEGACY_DRAFT_KEY = 'aiu_submit_draft_v1';
   var WARN_BYTES = 25 * 1024 * 1024;
   var MAX_BYTES = 200 * 1024 * 1024;
   var FILE_TYPES = {
@@ -198,7 +199,9 @@
 
   function loadDraft() {
     try {
-      var d = JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null');
+      var raw = localStorage.getItem(DRAFT_KEY);
+      if (raw === null) raw = localStorage.getItem(LEGACY_DRAFT_KEY);
+      var d = JSON.parse(raw || 'null');
       if (d && typeof d === 'object') {
         if (typeof d.url === 'string') $('upUrl').value = d.url.slice(0, 500);
         if (typeof d.note === 'string') $('upNote').value = d.note.slice(0, 280);

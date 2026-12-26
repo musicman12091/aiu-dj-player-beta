@@ -426,3 +426,11 @@ test('alpha: planPlayedRequeue dedupes, skips active / unlinkable rows, and neve
   assert.deepEqual(empty.rows, []);
   assert.equal(slots.planPlayedRequeue(null).playedCount, 0);
 });
+
+test('beta: deck-slots.js is pure (0 direct localStorage or ZUR zur_state_ accesses, 0 UTF-8 BOM)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const buf = readFileSync(new URL('../deck-slots.js', import.meta.url));
+  assert.notEqual(buf.subarray(0, 3).toString('hex'), 'efbbbf', 'deck-slots.js must have 0 UTF-8 BOM');
+  const src = buf.toString('utf8');
+  assert.doesNotMatch(src, /localStorage|zur_state_/);
+});
