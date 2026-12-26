@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 
 const indexHtml = await readFile(new URL('../index.html', import.meta.url), 'utf8');
 const submitHtml = await readFile(new URL('../submit.html', import.meta.url), 'utf8');
@@ -130,12 +130,17 @@ test('v5.1: guest page stays locked down (no AIU/Underground); host deck carries
   assert.match(deckPage, /AI: UNDERGROUND/);
   assert.match(deckPage, /AFTERPARTY HOST DECK/);
   assert.match(deckPage, /id="onAirPill"/);
-  assert.match(deckPage, /id="btnStageOverlay"/);
+  assert.match(deckPage, /id="btnStageToggle"/);
+  assert.match(deckPage, /id="btnZurHud"/);
+  assert.match(deckPage, /id="btnStageFocus"/);
+  assert.match(deckPage, /id="zur-stage-frame"/);
   assert.match(deckPage, /id="btnCopyChatLink"/);
   assert.match(deckPage, /id="btnExportSetlist"/);
   assert.match(deckPage, /id="btnSendSunoPlaylist"/);
-  assert.match(deckPage, /url\("\.\/assets\/obsidian-bg\.webp"\)/);
+  const themeCss = readFileSync(new URL('../theme.css', import.meta.url), 'utf8');
+  assert.match(themeCss, /url\("\.\/assets\/obsidian-bg\.webp"\)/);
   assert.doesNotMatch(deckPage, /["'(]\/assets\//);
+  assert.doesNotMatch(themeCss, /["'(]\/assets\//);
   assert.doesNotMatch(sw, /["'(]\/assets\//);
   assert.doesNotMatch(deckPage, /backdrop-blur/);
   // Routing and storage identifiers are intentionally unchanged.
@@ -144,7 +149,7 @@ test('v5.1: guest page stays locked down (no AIU/Underground); host deck carries
   assert.match(indexHtml, /const STORAGE_KEY = 'aiu_a57_dj_deck_v2';/);
 });
 
-test('v5.1: shared theme, reset modal, Auto-Next default OFF, sw cache v7 + obsidian texture', () => {
+test('v5.1: shared theme, reset modal, Auto-Next default OFF, sw cache v8 + obsidian texture', () => {
   for (const html of [indexHtml, submitHtml]) assert.match(html, /<link rel="stylesheet" href="\.\/theme\.css" \/>/);
   const theme = readFileSync(new URL('../theme.css', import.meta.url), 'utf8');
   for (const v of ['--surface-0: #14060A', '--surface-1: #240A12', '--surface-2: #330E1A', '--text: #F8F1E5', '--text-muted: #D4C2B8', '--crimson: #C81E3A', '--blue: #3B82F6', '--blue-strong: #2563EB', '--gold: #F5C451', '--gold-strong: #EAB308']) {
@@ -156,7 +161,7 @@ test('v5.1: shared theme, reset modal, Auto-Next default OFF, sw cache v7 + obsi
   assert.match(indexHtml, /let autoAdvance = false;/);
   assert.match(indexHtml, /autoAdvance = lsGet\(SETTINGS\.autoNext\) === 'on';/);
   assert.match(indexHtml, /a\.loop = false;/);
-  assert.match(sw, /const CACHE = 'aiu-deck-shell-v7';/);
+  assert.match(sw, /const CACHE = 'aiu-deck-shell-v8';/);
   assert.match(sw, /\.\/assets\/obsidian-bg\.webp/);
 });
 
@@ -177,7 +182,7 @@ test('v4.2: guest page has no way back to the deck and no developer wording', ()
   assert.match(submitHtml, /'Sent! Your track is in the queue\.'/);
   assert.match(submitHtml, /id="upSend" type="submit" class="btn-send"/);
   assert.match(submitHtml, /id="upClear" type="button" class="btn-clear"/);
-  assert.match(submitHtml, /\.btn-send \{[^}]*background: #C81E3A; color: #FFFFFF; border: 2px solid #F5C451;/);
+  assert.match(submitHtml, /\.btn-send \{[^}]*background: #A8172F; color: #FFFFFF; border: 2px solid #F5C451;/);
   assert.match(submitHtml, /\.btn-send:disabled \{[^}]*color: #D4C2B8;[^}]*opacity: 1;/);
   assert.match(submitHtml, /\.btn-clear \{[^}]*border: 1px solid #3B82F6;/);
   assert.match(uploader, /var LIVE = \{ suno: true, youtube: false, file: false \};/);
@@ -240,4 +245,237 @@ test('v5.0: local-only PC host deck — zero guest UI, zero Pending, zero KV syn
   assert.match(page, /function swapToUpNext/);
   assert.match(page, /data-action="swap-up-next"/);
   assert.match(page, /const LOOKUP_TIMEOUT_MS = 8000;/);
+});
+
+// ---------- ALPHA v5.1: Obsidian & Kintsugi edge rails over the ZUR stage (ZUR's own page, same origin) ----------
+
+const themeText = readFileSync(new URL('../theme.css', import.meta.url), 'utf8');
+const buildTheme = readFileSync(new URL('./build-theme.mjs', import.meta.url), 'utf8');
+
+function tailwindBlock(html) {
+  const a = html.indexOf('/* tw:start */');
+  const b = html.indexOf('/* tw:end */');
+  return a !== -1 && b > a ? html.slice(a, b) : '';
+}
+
+test('alpha: CSS guard keeps custom CSS in theme.css, outside the generated Tailwind block', () => {
+  assert.match(themeText, /\/\* alpha-v51:start \*\/[\s\S]+\/\* alpha-v51:end \*\//);
+  assert.doesNotMatch(indexHtml, /<style id="kintsugi-v51">/, 'inline kintsugi block moved to theme.css');
+  for (const [name, html] of [['index.html', indexHtml], ['submit.html', submitHtml]]) {
+    const tw = tailwindBlock(html);
+    assert.ok(tw.length > 1000, name + ' keeps its compiled Tailwind block');
+    for (const custom of ['zur-stage-frame', 'zone-a', 'zone-b', 'kintsugi', 'stage-focus', 'guest-obsidian', 'alpha-v51', 'deck-shell', 'deck-rail', 'zur-hud-open']) {
+      assert.equal(tw.includes(custom), false, custom + ' must not live in the generated Tailwind block of ' + name);
+    }
+    assert.doesNotMatch(tw, /backdrop-filter\s*:|\.backdrop-blur/, name + ' compiled CSS has no backdrop blur');
+  }
+  // build-theme.mjs regenerates the palette but carries the alpha block over.
+  assert.match(buildTheme, /alpha-v51:start/);
+  assert.match(buildTheme, /alpha-v51:end/);
+});
+
+test('alpha: zero-blur, alpha-only zones, Kintsugi seams, tabular numbers, every url() resolves', () => {
+  const alpha = themeText.slice(themeText.indexOf('/* alpha-v51:start */'));
+  for (const [name, text] of [['theme.css', themeText], ['index.html', outsideCompiledCss(indexHtml)], ['submit.html', outsideCompiledCss(submitHtml)]]) {
+    for (const m of text.matchAll(/backdrop-filter\s*:\s*([^;!}]+)/g)) assert.equal(m[1].trim(), 'none', name + ': backdrop-filter must be none');
+    assert.doesNotMatch(text, /backdrop-blur/, name);
+    for (const m of text.matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/g)) {
+      const ref = m[1];
+      if (/^(data:|#)/.test(ref)) continue;
+      assert.match(ref, /^\.\//, name + ': url() must be relative ./ (' + ref + ')');
+      assert.ok(existsSync(new URL('../' + ref.slice(2), import.meta.url)), name + ': url() target missing: ' + ref);
+    }
+  }
+  // Smoked-obsidian rails: rgba(8, 9, 13, 0.78..0.86) with a 1px rgba(212, 175, 55, 0.24) seam.
+  assert.match(alpha, /--ax-zone-a: rgba\(8, 9, 13, 0\.86\);/);
+  assert.match(alpha, /--ax-zone-b: rgba\(8, 9, 13, 0\.78\);/);
+  assert.match(alpha, /--ax-seam: rgba\(212, 175, 55, 0\.24\);/);
+  assert.match(alpha, /\.kintsugi-panel \{[^}]*border: 1px solid var\(--ax-seam\);/);
+  assert.match(alpha, /html, body \{ background-color: #050608 !important; \}/);
+  assert.match(alpha, /body\.guest-obsidian \{ background-color: #050608 !important; background-image: none !important;/);
+  assert.match(alpha, /\.zone-a \{ z-index: 20; background-color: var\(--ax-zone-a\); \}/);
+  assert.match(alpha, /\.zone-b \{ z-index: 15; background-color: var\(--ax-zone-b\); \}/);
+  assert.match(alpha, /font-variant-numeric: tabular-nums/);
+  assert.match(alpha, /--ax-bevel: inset /);
+  // Zone B (the Right Playlist rail) slides right with transform / opacity / pointer-events only.
+  const collapse = /body\.stage-focus \.zone-b \{([^}]*)\}/.exec(alpha);
+  assert.ok(collapse, 'stage-focus collapse rule');
+  assert.match(collapse[1], /opacity: 0;/);
+  assert.match(collapse[1], /transform: translate3d\(calc\(100% \+ 24px\), 0, 0\);/);
+  assert.match(collapse[1], /pointer-events: none;/);
+  assert.doesNotMatch(collapse[1], /display|visibility|height/);
+  // Palette: ink, muted >= #C8C3B8, dark ink on gold.
+  assert.match(alpha, /--ax-ink: #F5F2EB;/);
+  assert.match(alpha, /--ax-ink-muted: #CFCAC0;/);
+  assert.match(alpha, /--ax-on-gold: #090A0F;/);
+  assert.match(alpha, /--ax-gold-hi: #F3CF7A;/);
+});
+
+test('alpha: edge rails, click-through centre, no top bar and no centre grid', () => {
+  const page = outsideCompiledCss(indexHtml);
+  const alpha = themeText.slice(themeText.indexOf('/* alpha-v51:start */'));
+  const rule = (css, selector) => {
+    const at = css.indexOf('\n' + selector + ' {');
+    assert.notEqual(at, -1, selector + ' rule present');
+    return css.slice(at, css.indexOf('}', at));
+  };
+  // Outer wrapper never takes pointer input; only the rails and the stage frame do.
+  assert.match(rule(alpha, '.deck-shell'), /pointer-events: none;/);
+  assert.match(rule(alpha, '.deck-rail'), /pointer-events: auto;/);
+  assert.match(rule(alpha, '.deck-rail'), /width: min\(100%, calc\(100vw - 24px\)\);/);
+  assert.match(rule(alpha, '#zur-stage-frame'), /pointer-events: auto;/);
+  assert.match(alpha, /body\.stage-off #zur-stage-frame \{ visibility: hidden; pointer-events: none; \}/);
+  // From 900px up: two fixed 304px rails, 12px from the edges; the Left Player shifts when ZUR's HUD opens.
+  const wideAt = alpha.indexOf('@media (min-width: 900px) {');
+  assert.notEqual(wideAt, -1, '900px breakpoint present');
+  const wide = alpha.slice(wideAt, alpha.indexOf('\n}\n', wideAt));
+  const fixed = rule(wide, '  .deck-rail');
+  for (const decl of ['position: fixed;', 'top: 12px;', 'width: 304px;', 'max-height: calc(100vh - 24px);', 'overflow-y: auto;']) {
+    assert.ok(fixed.includes(decl), '.deck-rail ' + decl);
+  }
+  assert.match(wide, /\.deck-rail-left \{ left: 12px; \}/);
+  assert.match(wide, /\.deck-rail-right \{ right: 12px; \}/);
+  assert.match(rule(wide, '  body.zur-hud-open .deck-rail-left'), /transform: translate3d\(276px, 28px, 0\);/);
+  assert.doesNotMatch(alpha.slice(0, wideAt), /zur-hud-open/, 'the HUD shift only applies from 900px up');
+  // Markup: no header bar, no two-column grid; one shell holding the two rails.
+  assert.match(page, /<main id="deckMain" class="deck-shell">/);
+  assert.doesNotMatch(page + alpha, /deck-header/);
+  assert.doesNotMatch(page, /<main[^>]*\b(?:lg:)?grid/);
+  assert.match(page, /<body class="deck-obsidian stage-on min-h-screen /);
+  assert.match(page, /<div id="leftPlayerRail" data-rail="left" data-zone="A" class="deck-rail deck-rail-left kintsugi-panel [^"]*zone-a/);
+  assert.match(page, /<div id="rightPlaylistRail" data-rail="right" data-zone="B" class="deck-rail deck-rail-right kintsugi-panel zone-b/);
+  const leftAt = page.indexOf('id="leftPlayerRail"');
+  const rightAt = page.indexOf('id="rightPlaylistRail"');
+  const mainEnd = page.indexOf('</main>');
+  assert.ok(leftAt !== -1 && rightAt > leftAt && mainEnd > rightAt, 'rails in order inside the shell');
+  const left = page.slice(leftAt, rightAt);
+  const right = page.slice(rightAt, mainEnd);
+  // Left Player header: badge + Stage ON/OFF + ZUR HUD + Focus (H) + Reset, in that order.
+  const head = /<header id="deckHeader" class="deck-rail-head">([\s\S]*?)<\/header>/.exec(left);
+  assert.ok(head, 'rail header inside the Left Player');
+  const headIds = [...head[1].matchAll(/<(?:h1|button)[^>]*?(?:id="(\w+)"|class="(deck-brand-badge)")/g)].map((m) => m[1] || m[2]);
+  assert.deepEqual(headIds, ['deck-brand-badge', 'btnStageToggle', 'btnZurHud', 'btnStageFocus', 'btnReset']);
+  assert.match(head[1], />ZUR HUD<\/button>/);
+  assert.match(head[1], />Focus \(H\)<\/button>/);
+  for (const id of ['nowPlayingSection', 'sunoEmbedFrame', 'nativeAudioPlayer', 'preCueSlot', 'btnAutoToggle', 'btnPauseResume', 'btnAdvanceNext', 'btnCopyChatLink', 'addTrackSection', 'inputSunoUrl', 'hostDropZone']) {
+    assert.ok(left.includes('id="' + id + '"'), id + ' inside the Left Player rail');
+  }
+  for (const id of ['activePlaylistSection', 'queueListContainer', 'historyDrawer', 'btnCopyAllPlayed', 'btnRequeueAllPlayed', 'historyListContainer']) {
+    assert.ok(right.includes('id="' + id + '"'), id + ' inside the Right Playlist rail');
+    assert.equal(left.includes('id="' + id + '"'), false, id + ' not in the Left Player rail');
+  }
+  // The pre-cue player sits outside the rails, so a moving or scrolling rail never touches it.
+  assert.ok(page.indexOf('id="sunoPreCueFrame"') < page.indexOf('<main id="deckMain"'), 'pre-cue frame is a body child before the shell');
+});
+
+test('alpha: ZUR stage frame is un-merged (no #embed=stage), same-origin sibling URL, native HUD followed by MutationObserver', () => {
+  const page = outsideCompiledCss(indexHtml);
+  const frame = /<iframe\s+id="zur-stage-frame"[\s\S]*?><\/iframe>/.exec(page);
+  assert.ok(frame, 'stage iframe present');
+  assert.match(frame[0], /allow="autoplay; microphone; display-capture; fullscreen; screen-wake-lock"/);
+  assert.match(frame[0], /src="about:blank"/);
+  assert.match(frame[0], /data-default-src="https:\/\/musicman12091\.github\.io\/aiu-zur-visualizer\/"/);
+  assert.doesNotMatch(frame[0], /aria-hidden|tabindex|embed=stage/);
+  assert.match(indexHtml, /const ZUR_DEFAULT_URL = 'https:\/\/musicman12091\.github\.io\/aiu-zur-visualizer\/';/);
+  assert.match(indexHtml, /const ZUR_SIBLING_URL = '\.\.\/aiu-zur-visualizer\/';/);
+  assert.match(indexHtml, /const ZUR_LOCAL_PORT = '8765';/);
+  assert.doesNotMatch(indexHtml, /aiu-zur-visualizer\/#embed=stage|'embed=stage'|'&embed=stage'/, 'no URL carries #embed=stage');
+  // Default URL by page location: sibling folder on github.io and on 127.0.0.1:8765, absolute fallback elsewhere.
+  const src = /function zurUrlFor\(loc\) \{[\s\S]*?\n      \}\r?\n/.exec(indexHtml);
+  assert.ok(src, 'zurUrlFor present');
+  const zurUrlFor = new Function('ZUR_SIBLING_URL', 'ZUR_DEFAULT_URL', 'ZUR_LOCAL_PORT', src[0] + '; return zurUrlFor;')('SIBLING', 'FALLBACK', '8765');
+  for (const [hostname, port, want] of [
+    ['musicman12091.github.io', '', 'SIBLING'],
+    ['MusicMan12091.GitHub.io', '', 'SIBLING'],
+    ['127.0.0.1', '8765', 'SIBLING'],
+    ['localhost', '8765', 'SIBLING'],
+    ['127.0.0.1', '5500', 'FALLBACK'],
+    ['localhost', '', 'FALLBACK'],
+    ['notgithub.io', '', 'FALLBACK'],
+    ['github.io.example.com', '', 'FALLBACK'],
+    ['example.com', '8765', 'FALLBACK'],
+    ['', '', 'FALLBACK']
+  ]) {
+    assert.equal(zurUrlFor({ hostname, port }), want, hostname + ':' + port);
+  }
+  assert.equal(zurUrlFor(null), 'FALLBACK');
+  assert.match(indexHtml, /const fallback = zurUrlFor\(location\);/);
+  // ZUR's own HUD: found on frame load, collapsed once, followed by a MutationObserver. No window blur / focus.
+  assert.match(indexHtml, /stageFrame\(\)\.addEventListener\('load', onZurStageLoad\);/);
+  assert.match(indexHtml, /doc\.querySelector\('\.control-hud'\)/);
+  assert.match(indexHtml, /watchZurHud\(doc, panel, true\);/);
+  assert.match(indexHtml, /zurHud\.observer = new MutationObserver\(/);
+  assert.match(indexHtml, /doc\.getElementById\('btn-hide-hud'\)/);
+  assert.match(indexHtml, /document\.body\.classList\.toggle\('zur-hud-open', zur\.hudOpen\);/);
+  assert.match(indexHtml, /getElementById\('btnZurHud'\)\.addEventListener\('click', toggleZurHud\);/);
+  assert.doesNotMatch(indexHtml, /addEventListener\(\s*['"](?:blur|focus|focusin|focusout)['"]/);
+  assert.doesNotMatch(indexHtml, /\.onblur\s*=|\.onfocus\s*=/);
+  // The director pills stay in the markup for the bridge helpers, but are not shown.
+  assert.match(page, /<div id="zurPills" hidden class="hidden zur-row"/);
+  assert.match(indexHtml, /const ZUR_COOLDOWN_MS = 250;/);
+  assert.match(indexHtml, /get\('zurUrl'\)/);
+  assert.match(indexHtml, /targetOrigin = new URL\(frame\.src\)\.origin;/);
+  assert.match(indexHtml, /type: 'zur:command', action: action, requestId: requestId/);
+  assert.match(indexHtml, /frame\.contentWindow\.postMessage\(msg, targetOrigin\)/);
+  assert.doesNotMatch(indexHtml, /postMessage\([^)]*'\*'\)[^;]*zur/i);
+  assert.match(indexHtml, /const want = zur\.on \? zur\.url : 'about:blank';/);
+  for (const v of ['chill', 'club', 'chaos']) assert.match(page, new RegExp('data-zur-action="setMode" data-zur-value="' + v + '"'));
+  assert.match(page, /data-zur-action="nextLook"/);
+  assert.match(page, /data-zur-action="hold"/);
+  // Zone A (Left Player rail) keeps the players; Zone B is the Right Playlist rail only.
+  const markup = page.replace(/<script[\s\S]*?<\/script>/g, '');
+  assert.equal((markup.match(/data-zone="A"/g) || []).length, 1, 'one Zone A element');
+  assert.equal((markup.match(/data-zone="B"/g) || []).length, 1, 'one Zone B element');
+  const npStart = page.indexOf('id="nowPlayingSection"');
+  const npEnd = page.indexOf('</section>', npStart);
+  const np = page.slice(npStart, npEnd);
+  for (const id of ['sunoEmbedFrame', 'nativeAudioPlayer', 'preCueSlot', 'btnCopyChatLink', 'zurPills']) assert.ok(np.includes('id="' + id + '"'), id + ' inside Zone A');
+  // H / Esc scoped away from inputs; nothing unmounts (inert only).
+  assert.match(indexHtml, /\(e\.key === 'h' \|\| e\.key === 'H'\)/);
+  assert.match(indexHtml, /isTypingTarget\(document\.activeElement\)/);
+  assert.match(indexHtml, /el\.setAttribute\('inert', ''\)/);
+  assert.doesNotMatch(indexHtml, /stage-overlay|btnStageOverlay|overlay-rail-hidden/);
+  // Decorative SVGs never take pointer input or reach assistive tech.
+  for (const svg of page.match(/<svg[^>]*>/g) || []) {
+    assert.match(svg, /aria-hidden="true"/, svg);
+    assert.match(svg, /pointer-events:\s*none/, svg);
+  }
+});
+
+test('alpha: COPY CHAT LINK is synchronous (writeText + execCommand), 1.4 s flash, on Now Playing / queue / played', () => {
+  assert.match(indexHtml, /const COPY_FLASH_MS = 1400;/);
+  const fn = /function copyTextSync\(text\) \{[\s\S]*?\n      \}\r?\n/.exec(indexHtml);
+  assert.ok(fn, 'copyTextSync present');
+  assert.match(fn[0], /navigator\.clipboard\.writeText\(text\)/);
+  assert.match(fn[0], /document\.execCommand\('copy'\)/);
+  assert.doesNotMatch(fn[0], /await|\.then\(/);
+  assert.match(indexHtml, /data-action="copy-link"/);
+  assert.match(indexHtml, /Slots\.getCanonicalShareUrl\(state\.nowPlaying\)/);
+  assert.match(indexHtml, /id="btnCopyAllPlayed"/);
+  assert.match(indexHtml, /id="btnRequeueAllPlayed"/);
+  const requeue = /function requeueAllPlayed\(\) \{[\s\S]*?\n      \}\r?\n/.exec(indexHtml);
+  assert.ok(requeue, 'requeueAllPlayed present');
+  assert.equal((requeue[0].split('offerUndo')[0].match(/saveState\(/g) || []).length, 1, 'one deck-state write per re-queue');
+  assert.doesNotMatch(indexHtml, /copyTextSyncBranch|flashCopiedGold/);
+});
+
+test('alpha: contracts kept (clean titles, Auto-Next OFF aiu_auto_next_v2, loop=false, no autoplay, N-1 keys)', () => {
+  assert.match(indexHtml, /autoNext: 'aiu_auto_next_v2'/);
+  assert.match(indexHtml, /let autoAdvance = false;/);
+  assert.match(indexHtml, /a\.loop = false;/);
+  assert.match(indexHtml, /const STORAGE_KEY = 'aiu_a57_dj_deck_v2';/);
+  for (const k of ['aiu_a57_dj_spike_state_v1', 'aiu_suno_playback_deck', 'aiu_guest_requests', 'aiu_submit_draft_v1']) assert.ok(indexHtml.includes("'" + k + "'"), k);
+  assert.doesNotMatch(outsideCompiledCss(indexHtml).replace(/<script[\s\S]*?<\/script>/g, ''), /\ssrc="[^"]*autoplay=1/);
+  assert.match(indexHtml, /stage: 'aiu_zur_stage_v1'/);
+  assert.doesNotMatch(indexHtml.slice(indexHtml.indexOf('const RESET_KEYS'), indexHtml.indexOf('];', indexHtml.indexOf('const RESET_KEYS'))), /aiu_zur_stage_v1/);
+});
+
+test('alpha: service worker bumped to v8, relative ./ shell, every shell file exists', () => {
+  const shell = [...sw.matchAll(/'(\.\/[^']+)'/g)].map((m) => m[1]);
+  assert.ok(shell.length >= 10, 'shell list parsed');
+  for (const p of shell) assert.ok(existsSync(new URL('../' + p.slice(2), import.meta.url)), 'sw.js shell entry missing: ' + p);
+  assert.doesNotMatch(sw, /musicman12091\.github\.io|aiu-zur-visualizer/);
+  const gitignore = readFileSync(new URL('../.gitignore', import.meta.url), 'utf8');
+  assert.match(gitignore, /^scratch\/\s*$/m);
+  assert.match(gitignore, /^node_modules\/\s*$/m);
 });

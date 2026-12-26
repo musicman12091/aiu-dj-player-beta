@@ -163,3 +163,347 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 3px
 .text-slate-950{color:#14060A}
 .text-violet-200{color:#FDE7A8}
 .text-violet-300{color:#F5C451}
+
+/* alpha-v51:start */
+/* ALPHA v5.1: Obsidian & Kintsugi edge rails over the ZUR stage frame.
+   Hand-written. tools/build-theme.mjs regenerates everything above this block and keeps
+   this block byte-for-byte; tools/build-css.mjs never touches theme.css.
+   Rules: alpha surfaces only (no backdrop-filter, no blur), 1px Kintsugi seams, inset bevel,
+   tabular numbers, every url() relative and present in the repo, text >= 6.1:1. */
+:root {
+  --ax-bg: #050608;
+  --ax-zone-a: rgba(8, 9, 13, 0.86);
+  --ax-zone-b: rgba(8, 9, 13, 0.78);
+  --ax-seam: rgba(212, 175, 55, 0.24);
+  --ax-seam-strong: rgba(212, 175, 55, 0.42);
+  --ax-ink: #F5F2EB;
+  --ax-ink-muted: #CFCAC0;
+  --ax-gold: #D4AF37;
+  --ax-gold-hi: #F3CF7A;
+  --ax-on-gold: #090A0F;
+  --ax-crimson: #9E0B1A;
+  --ax-crimson-hi: #B80D1E;
+  --ax-bevel: inset 0 1px 0 rgba(243, 207, 122, 0.14), inset 0 -1px 0 rgba(0, 0, 0, 0.55);
+}
+html, body { background-color: #050608 !important; }
+*, *::before, *::after { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+
+/* ---------- Host deck (index.html) ---------- */
+body.deck-obsidian {
+  color: var(--ax-ink);
+  font-variant-numeric: tabular-nums;
+  overflow-x: hidden;
+  background-image: linear-gradient(rgba(5, 6, 8, 0.9), rgba(5, 6, 8, 0.9)), url("./assets/obsidian-bg.webp");
+  background-size: cover;
+  background-position: center center;
+  background-attachment: fixed;
+}
+@media (max-width: 767px) {
+  body.deck-obsidian { background-attachment: scroll; }
+}
+body.deck-obsidian :focus-visible { outline-color: var(--ax-gold-hi); }
+
+/* ZUR stage: full-bleed, under the rails. It takes pointer input: a click between the rails lands on
+   ZUR itself (its HUD toggle and its stage gestures). */
+#zur-stage-frame {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: block;
+  z-index: 0;
+  pointer-events: auto;
+  background: transparent;
+  color-scheme: normal;
+}
+body.stage-off #zur-stage-frame { visibility: hidden; pointer-events: none; }
+
+/* Deck shell: no top bar, no centre grid. The outer wrapper never takes pointer input, so the centre of
+   the screen belongs to the stage; only the two rails switch it back on. It stays unpositioned so the
+   rail z-indexes stack against the stage frame (z 0). */
+.deck-shell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  pointer-events: none;
+  overflow-x: clip;
+}
+.kintsugi-panel {
+  position: relative;
+  background-color: var(--ax-zone-b);
+  background-image: none;
+  border: 1px solid var(--ax-seam);
+  box-shadow: var(--ax-bevel), 0 10px 26px rgba(0, 0, 0, 0.42);
+  overflow: hidden;
+}
+.zone-a { z-index: 20; background-color: var(--ax-zone-a); }
+.zone-b { z-index: 15; background-color: var(--ax-zone-b); }
+.kintsugi-panel > *:not(.kintsugi-corner) { position: relative; z-index: 3; }
+.kintsugi-panel-primary { border-color: var(--ax-seam); box-shadow: var(--ax-bevel), inset 0 0 0 1px rgba(212, 175, 55, 0.08), 0 12px 30px rgba(0, 0, 0, 0.5); }
+
+/* The two rails: smoked obsidian, 1px Kintsugi seam, 8px gaps. Below 900px they stack, each
+   calc(100vw - 24px) wide; from 900px up they are fixed to the screen edges (see the media query). */
+.deck-rail {
+  position: relative;
+  width: min(100%, calc(100vw - 24px));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 14px;
+  pointer-events: auto;
+}
+.deck-rail-left { transform: none; transition: transform 0.22s ease; }
+.deck-rail-section { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.deck-rail-add { border-top: 1px solid var(--ax-seam); padding-top: 8px; }
+.deck-rail-add .host-dropzone { margin-top: 0; }
+.deck-rail-add .host-drop-status { margin-top: 0; }
+.deck-queue-list { min-height: 220px; max-height: 480px; }
+.deck-history-list { max-height: 260px; }
+.deck-playback-status > summary { cursor: pointer; }
+
+/* Rail header: badge + Stage ON/OFF + ZUR HUD + Focus (H) + Reset on one row. */
+.deck-rail-head { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.deck-rail-head > button {
+  flex: 1 1 auto; min-width: 0; padding: 0 5px;
+  font-size: 10px; letter-spacing: 0.02em; line-height: 1.1; white-space: nowrap;
+}
+.deck-brand-badge {
+  position: relative;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 34px; height: 34px; margin: 0; border-radius: 0.55rem; flex: 0 0 auto;
+  background-color: #0D0F15;
+  border: 1px solid var(--ax-gold);
+  color: var(--ax-gold-hi);
+  font-size: 11px; font-weight: 900; letter-spacing: 0.04em; line-height: 1;
+  box-shadow: var(--ax-bevel);
+}
+.hw-on-air-dot {
+  position: absolute; top: -3px; right: -3px; width: 8px; height: 8px; border-radius: 9999px;
+  background-color: #FF1A2E; border: 1px solid #0D0F15;
+  box-shadow: 0 0 6px rgba(255, 26, 46, 0.7);
+}
+.deck-status { display: flex; align-items: flex-start; gap: 6px; min-width: 0; }
+
+/* Transport: Pause + Play Next, then Copy Chat Link + reload / failed. Labels never clip. */
+.deck-transport { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.deck-transport .hw-btn { min-width: max-content; padding: 0 0.6rem; font-size: 11px; white-space: nowrap; }
+.deck-transport #btnCopyChatLink { flex: 1 1 0%; }
+
+/* Stage Focus (H): Zone B, the Right Playlist rail, slides off to the right. transform + opacity +
+   pointer-events only, so nothing unmounts. */
+.zone-b {
+  transform: none;
+  opacity: 1;
+  transition: opacity 0.18s ease, transform 0.22s ease;
+}
+body.stage-focus .zone-b {
+  opacity: 0;
+  transform: translate3d(calc(100% + 24px), 0, 0);
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .zone-b, .deck-rail-left { transition: none; }
+}
+
+@media (min-width: 900px) {
+  /* Both rails are fixed, so the shell holds nothing in flow. */
+  .deck-shell { display: block; padding: 0; overflow: visible; }
+  .deck-rail {
+    position: fixed;
+    top: 12px;
+    width: 304px;
+    max-height: calc(100vh - 24px);
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  /* Mouse-sized controls (34px), so the whole Left Player fits a 1280x720 screen without scrolling.
+     Below 900px every control keeps its 44px touch target. */
+  .deck-rail :is(button, .tap, .hw-btn, .theme-btn, .row-btn, .host-drop-btn) { min-height: 34px; }
+  .deck-rail-left { left: 12px; }
+  .deck-rail-right { right: 12px; }
+  /* ZUR's HUD is open (index.html sets body.zur-hud-open): the Left Player moves aside. Transform only,
+     so the players keep running; the height gives back the 28px it moved down. */
+  body.zur-hud-open .deck-rail-left {
+    transform: translate3d(276px, 28px, 0);
+    max-height: calc(100vh - 52px);
+  }
+  .deck-rail-fill { flex: 1 1 auto; min-height: 0; }
+  .deck-queue-list { flex: 1 1 auto; min-height: 96px; max-height: none; }
+  .deck-history-list { max-height: 200px; }
+  /* Queue rows in a 304px rail: all of a row's actions share one wrapping group (two lines, not three). */
+  .deck-rail .playlist-row .flex-wrap { justify-content: flex-start; }
+  .deck-rail .playlist-row .flex-wrap > .flex-wrap { display: contents; }
+  .deck-rail .playlist-row [data-action="remove"] { margin-left: auto; }
+  .deck-rail :is(.playlist-row, .history-row) :is(button, a.tap) { min-width: 34px; padding: 0 0.5rem; }
+  .deck-brand-badge { width: 30px; height: 30px; font-size: 10px; }
+  .deck-rail .cover-art-lg { width: 48px; height: 48px; }
+  .deck-rail .cover-art-md { width: 40px; height: 40px; }
+  .deck-rail .hw-btn { padding: 0 0.55rem; font-size: 11px; }
+  .deck-rail-head > button { padding: 0 4px; font-size: 10px; }
+  .deck-rail #inputSunoUrl { min-height: 34px; }
+  .deck-rail #inputArtistName { min-height: 30px; }
+  .deck-rail-add .host-dropzone { padding: 5px; }
+  .deck-rail-add .host-drop-btn { width: 100%; padding: 0 0.4rem; font-size: 11px; }
+  .deck-rail-add .host-drop-hint { display: none; }
+  /* Undo bar sits between the rails. */
+  body.deck-obsidian #undoBar { left: 328px; right: 328px; }
+}
+.kintsugi-corner {
+  position: absolute; width: 54px; height: 54px; z-index: 1; opacity: 0.8;
+  pointer-events: none !important; user-select: none;
+}
+.kintsugi-corner-tl { top: 0; left: 0; }
+.kintsugi-corner-tr { top: 0; right: 0; transform: scaleX(-1); }
+.kintsugi-corner-bl { bottom: 0; left: 0; transform: scaleY(-1); }
+.kintsugi-corner-br { bottom: 0; right: 0; transform: scale(-1, -1); }
+
+/* Inner surfaces inside the deck: neutral alpha, gold seams (replaces the maroon remaps). */
+body.deck-obsidian .bg-slate-950 { background-color: rgba(5, 6, 8, 0.55); }
+body.deck-obsidian .bg-slate-950\/60,
+body.deck-obsidian .bg-slate-950\/70,
+body.deck-obsidian .bg-slate-950\/80,
+body.deck-obsidian .bg-slate-950\/95 { background-color: rgba(5, 6, 8, 0.45); }
+body.deck-obsidian .bg-slate-900 { background-color: rgba(18, 20, 28, 0.72); }
+body.deck-obsidian .bg-slate-800 { background-color: rgba(26, 29, 40, 0.8); }
+body.deck-obsidian .hover\:bg-slate-700:hover { background-color: rgba(38, 42, 56, 0.9); }
+body.deck-obsidian .border-slate-800,
+body.deck-obsidian .border-slate-700 { border-color: var(--ax-seam); }
+body.deck-obsidian .border-slate-600 { border-color: var(--ax-seam-strong); }
+body.deck-obsidian .text-slate-100,
+body.deck-obsidian .text-slate-200,
+body.deck-obsidian .text-slate-300 { color: var(--ax-ink); }
+body.deck-obsidian .text-slate-400,
+body.deck-obsidian .text-slate-500 { color: var(--ax-ink-muted); }
+body.deck-obsidian .placeholder-slate-500::placeholder { color: #BDB8AE; opacity: 1; }
+body.deck-obsidian #preCueSlot { background-color: rgba(5, 6, 8, 0.5); border: 1px solid var(--ax-seam-strong); box-shadow: var(--ax-bevel); }
+body.deck-obsidian #embedWrap,
+body.deck-obsidian #iframePlaceholder,
+body.deck-obsidian #youtubeWrap { background-color: #07080C; border-color: var(--ax-seam); }
+body.deck-obsidian input[type="text"] { background-color: rgba(5, 6, 8, 0.7); border-color: var(--ax-seam-strong); color: var(--ax-ink); }
+body.deck-obsidian input[type="text"]:focus { border-color: var(--ax-gold); }
+body.deck-obsidian .host-dropzone { background-color: rgba(5, 6, 8, 0.55); border-color: var(--ax-seam-strong); }
+body.deck-obsidian .host-dropzone.is-dragover { background-color: rgba(26, 29, 40, 0.85); border-color: var(--ax-gold-hi); }
+body.deck-obsidian .host-drop-btn { background-color: var(--ax-gold); background-image: linear-gradient(180deg, var(--ax-gold-hi) 0%, var(--ax-gold) 100%); color: var(--ax-on-gold); border-color: var(--ax-gold-hi); }
+body.deck-obsidian .host-drop-hint { color: var(--ax-ink-muted); }
+body.deck-obsidian .host-drop-status { background-color: rgba(5, 6, 8, 0.7); border-color: var(--ax-seam-strong); color: var(--ax-ink); }
+body.deck-obsidian .cover-art { background-color: #0F1118; border-color: var(--ax-seam-strong); }
+body.deck-obsidian .cover-art-fallback { color: var(--ax-gold-hi); }
+body.deck-obsidian .runtime-pill { background-color: #0F1118; color: var(--ax-gold-hi); border-color: var(--ax-seam-strong); font-variant-numeric: tabular-nums; }
+body.deck-obsidian .history-drawer { background-color: rgba(5, 6, 8, 0.5); border-color: var(--ax-seam); }
+body.deck-obsidian .playlist-row,
+body.deck-obsidian .history-row { border: 1px solid var(--ax-seam); box-shadow: var(--ax-bevel); }
+body.deck-obsidian .drawer-tab { background-color: #12141C; color: var(--ax-ink); border: 1px solid var(--ax-seam); }
+body.deck-obsidian .drawer-tab[aria-pressed="true"] { background-color: var(--ax-crimson); color: #FFFFFF; border-color: var(--ax-gold); }
+body.deck-obsidian .theme-toggle[aria-pressed="false"] { background-color: #12141C; color: var(--ax-ink); border-color: var(--ax-seam-strong); }
+body.deck-obsidian .theme-toggle[aria-pressed="true"] { background-color: var(--ax-crimson); color: #FFFFFF; border-color: var(--ax-gold); }
+body.deck-obsidian .theme-btn-ghost { background-color: #12141C; color: var(--ax-ink); border: 1px solid var(--ax-seam-strong); }
+body.deck-obsidian .theme-btn-ghost:hover { background-color: #1C1F2A; border-color: var(--ax-gold); }
+body.deck-obsidian .theme-btn-primary { background-color: var(--ax-crimson); color: #FFFFFF; border: 1px solid var(--ax-gold); }
+body.deck-obsidian .theme-btn-primary:hover { background-color: #85091A; }
+body.deck-obsidian .reset-dialog { background-color: #0B0D13; border: 1px solid var(--ax-gold); box-shadow: var(--ax-bevel), 0 20px 50px rgba(0, 0, 0, 0.7); }
+body.deck-obsidian .reset-dialog p { color: var(--ax-ink); }
+body.deck-obsidian #undoBar { background-color: #12141C; border-color: var(--ax-seam-strong); }
+
+/* Machined buttons (explicit background-color so the contrast audit reads the real surface) */
+.hw-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 0.35rem;
+  min-height: 44px; padding: 0 0.8rem; border-radius: 0.65rem;
+  font-size: 12px; font-weight: 800; letter-spacing: 0.03em;
+  transition: transform 0.08s ease, border-color 0.15s ease;
+  opacity: 1;
+}
+.hw-btn:active:not(:disabled) { transform: translateY(1px); }
+.hw-btn-crimson {
+  background-color: var(--ax-crimson);
+  background-image: linear-gradient(180deg, var(--ax-crimson-hi) 0%, var(--ax-crimson) 100%);
+  color: #FFFFFF;
+  border: 1px solid var(--ax-gold);
+  box-shadow: var(--ax-bevel), 0 0 10px rgba(255, 26, 46, 0.28);
+}
+.hw-btn-crimson:hover:not(:disabled) { background-color: #85091A; background-image: linear-gradient(180deg, #A30C1C 0%, #85091A 100%); }
+.hw-btn-gold {
+  background-color: var(--ax-gold);
+  background-image: linear-gradient(180deg, var(--ax-gold-hi) 0%, var(--ax-gold) 62%);
+  color: var(--ax-on-gold);
+  border: 1px solid var(--ax-gold-hi);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), inset 0 -2px 3px rgba(90, 62, 10, 0.4);
+}
+.hw-btn-gold:hover:not(:disabled) { background-color: var(--ax-gold-hi); background-image: none; }
+.hw-btn-obsidian {
+  background-color: #12141C;
+  background-image: none;
+  color: var(--ax-ink);
+  border: 1px solid var(--ax-seam-strong);
+  box-shadow: var(--ax-bevel);
+}
+.hw-btn-obsidian:hover:not(:disabled) { background-color: #1C1F2A; border-color: var(--ax-gold); color: #FFFFFF; }
+.hw-btn:disabled, .hw-btn[disabled] {
+  background-color: #14151B; background-image: none;
+  color: #ACA79E; border: 1px solid rgba(212, 175, 55, 0.16);
+  box-shadow: none; cursor: not-allowed; opacity: 1;
+}
+.hw-btn.is-copied {
+  background-color: var(--ax-gold-hi); background-image: none;
+  color: var(--ax-on-gold); border-color: var(--ax-gold-hi);
+}
+.hw-btn[aria-pressed="true"] { background-color: var(--ax-gold); background-image: none; color: var(--ax-on-gold); border-color: var(--ax-gold-hi); }
+.row-btn { min-height: 44px; padding: 0 0.625rem; border-radius: 0.5rem; font-size: 11px; font-weight: 700; }
+.row-copy-btn { background-color: #12141C; color: var(--ax-gold-hi); border: 1px solid var(--ax-seam-strong); }
+.row-copy-btn:hover:not(:disabled) { border-color: var(--ax-gold); }
+.row-copy-btn.is-copied { background-color: var(--ax-gold-hi); color: var(--ax-on-gold); border-color: var(--ax-gold-hi); }
+.row-copy-btn:disabled { background-color: #14151B; color: #ACA79E; border-color: rgba(212, 175, 55, 0.16); cursor: not-allowed; }
+
+/* ZUR stage controls (Zone A) */
+.zur-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
+.zur-row-label { font-size: 10px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ax-gold-hi); margin-right: 0.15rem; }
+.zur-pill {
+  min-height: 44px; min-width: 44px; padding: 0 0.7rem; border-radius: 9999px;
+  font-size: 11px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase;
+  background-color: #12141C; color: var(--ax-ink); border: 1px solid var(--ax-seam-strong);
+  box-shadow: var(--ax-bevel);
+}
+.zur-pill:hover:not(:disabled) { border-color: var(--ax-gold); }
+.zur-pill[aria-pressed="true"] { background-color: var(--ax-gold); color: var(--ax-on-gold); border-color: var(--ax-gold-hi); }
+.zur-pill:disabled { background-color: #14151B; color: #ACA79E; border-color: rgba(212, 175, 55, 0.16); cursor: not-allowed; }
+.zur-status { font-size: 11px; color: var(--ax-ink-muted); }
+
+/* Toast */
+.deck-toast {
+  position: fixed; left: 50%; bottom: 4.25rem; transform: translateX(-50%); z-index: 60;
+  max-width: min(560px, calc(100vw - 1.5rem)); padding: 0.6rem 1rem; border-radius: 0.75rem;
+  background-color: #0B0D13; color: var(--ax-ink);
+  border: 1px solid var(--ax-gold); box-shadow: var(--ax-bevel), 0 12px 32px rgba(0, 0, 0, 0.8);
+  font-size: 12px; font-weight: 700; text-align: center;
+}
+.deck-toast.is-warn { border-color: var(--ax-gold-hi); color: var(--ax-gold-hi); }
+.deck-toast.is-error { border-color: #FF1A2E; background-color: #1A080C; color: #FFFFFF; }
+
+/* ---------- Guest page (submit.html): solid obsidian, no stage ---------- */
+body.guest-obsidian { background-color: #050608 !important; background-image: none !important; color: var(--ax-ink); font-variant-numeric: tabular-nums; }
+body.guest-obsidian header { background-color: #0B0D13; border-bottom: 1px solid var(--ax-seam); box-shadow: var(--ax-bevel); }
+body.guest-obsidian .bg-slate-950 { background-color: #07080C; }
+body.guest-obsidian .bg-slate-950\/95 { background-color: #0B0D13; }
+body.guest-obsidian .bg-slate-900,
+body.guest-obsidian .bg-slate-900\/95 { background-color: #0B0D13; }
+body.guest-obsidian .bg-slate-800 { background-color: #161922; }
+body.guest-obsidian .hover\:bg-slate-700:hover { background-color: #20232E; }
+body.guest-obsidian .border-slate-800,
+body.guest-obsidian .border-slate-700 { border-color: var(--ax-seam); }
+body.guest-obsidian .border-slate-600 { border-color: var(--ax-seam-strong); }
+body.guest-obsidian .text-slate-100,
+body.guest-obsidian .text-slate-200,
+body.guest-obsidian .text-slate-300 { color: var(--ax-ink); }
+body.guest-obsidian .text-slate-400,
+body.guest-obsidian .text-slate-500 { color: var(--ax-ink-muted); }
+body.guest-obsidian .placeholder-slate-500::placeholder,
+body.guest-obsidian .theme-field::placeholder { color: #BDB8AE; opacity: 1; }
+body.guest-obsidian .theme-field { background-color: #07080C; border-color: var(--ax-seam-strong); color: var(--ax-ink); }
+body.guest-obsidian section.rounded-2xl { box-shadow: var(--ax-bevel); }
+/* alpha-v51:end */

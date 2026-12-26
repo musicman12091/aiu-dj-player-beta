@@ -3,3 +3,11 @@ node_modules/
 .dev.vars
 *.log
 scratch/
+test-results/
+*.png
+!icons/*.png
+*report*.md
+alpha-block.css
+remove-*.mjs
+*-alpha.txt
+

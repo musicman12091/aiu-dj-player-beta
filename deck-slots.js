@@ -284,6 +284,73 @@
     return /^https?:\/\//i.test(s) ? s : '';
   }
 
+  // ALPHA v5.1 Chat-Share: the one link a chat message should carry for an item.
+  // 8-4-4-4-12 Suno UUID -> https://suno.com/song/<uuid>; else an http(s) URL on the item;
+  // else "" (local files, blob:, file:, junk) so the caller disables COPY CHAT LINK.
+  var UUID_FULL_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+  function getCanonicalShareUrl(item) {
+    if (!item || typeof item !== 'object') return '';
+    if (inferTrackType(item) === 'file') return '';
+    var uuid = String(item.songUuid || '').trim();
+    if (UUID_FULL_RE.test(uuid)) return 'https://suno.com/song/' + uuid.toLowerCase();
+    return safeHttpUrl(item.canonicalUrl || item.url || item.originalUrl);
+  }
+
+  function playedInOrder(tracks) {
+    var list = Array.isArray(tracks) ? tracks : [];
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && list[i].status === 'played') out.push(list[i]);
+    }
+    return out.sort(function (a, b) { return (a.startedAt || 0) - (b.startedAt || 0); });
+  }
+
+  // PLAYED Bridge "Copy All": every https:// share link from Played, oldest first, deduped.
+  function collectPlayedShareUrls(tracks) {
+    var played = playedInOrder(tracks);
+    var seen = Object.create(null);
+    var out = [];
+    for (var i = 0; i < played.length; i++) {
+      var url = getCanonicalShareUrl(played[i]);
+      if (!/^https:\/\//i.test(url) || seen[url]) continue;
+      seen[url] = true;
+      out.push(url);
+    }
+    return out;
+  }
+
+  // PLAYED Bridge re-queue plan: Played rows (oldest first) that have a share link, minus
+  // duplicates and songs already Now Playing / Up Next / queued. Pure: never mutates state.
+  function planPlayedRequeue(state) {
+    var tracks = (state && state.tracks) || [];
+    var active = Object.create(null);
+    var mark = function (t) {
+      if (!t) return;
+      var key = getCanonicalShareUrl(t) || t.songUuid;
+      if (key) active[key] = true;
+    };
+    mark(state && state.nowPlaying);
+    mark(state && state.preCue);
+    for (var i = 0; i < tracks.length; i++) {
+      var t = tracks[i];
+      if (t && (t.status === 'queued' || t.status === 'playing')) mark(t);
+    }
+    var played = playedInOrder(tracks);
+    var seen = Object.create(null);
+    var plan = { rows: [], skippedNoLink: 0, skippedDuplicate: 0, skippedActive: 0, playedCount: played.length };
+    for (var j = 0; j < played.length; j++) {
+      var row = played[j];
+      var key = getCanonicalShareUrl(row);
+      if (!key) { plan.skippedNoLink += 1; continue; }
+      if (active[key]) { plan.skippedActive += 1; continue; }
+      if (seen[key]) { plan.skippedDuplicate += 1; continue; }
+      seen[key] = true;
+      plan.rows.push(row);
+    }
+    return plan;
+  }
+
   function formatNowPlayingChatLine(track) {
     if (!track || typeof track !== 'object') return '';
     var title = String(track.title || '').trim();
@@ -371,6 +438,9 @@
     extractUuid: extractUuid,
     safeHttpUrl: safeHttpUrl,
     formatNowPlayingChatLine: formatNowPlayingChatLine,
+    getCanonicalShareUrl: getCanonicalShareUrl,
+    collectPlayedShareUrls: collectPlayedShareUrls,
+    planPlayedRequeue: planPlayedRequeue,
     buildPlayedSunoPayload: buildPlayedSunoPayload,
     formatPlayedSetlistText: formatPlayedSetlistText
   };

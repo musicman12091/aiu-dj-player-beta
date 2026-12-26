@@ -145,5 +145,18 @@ const css = [
   ...rules,
   ''
 ].join('\n');
-writeFileSync(new URL('theme.css', root), css);
-console.log('theme.css: ' + rules.length + ' utility overrides, ' + css.length + ' bytes');
+// CSS guard: the hand-written ALPHA block (/* alpha-v51:start */ ... /* alpha-v51:end */) is not
+// generated. Carry it over unchanged so regenerating the palette never drops the overlay styles.
+const ALPHA_START = '/* alpha-v51:start */';
+const ALPHA_END = '/* alpha-v51:end */';
+let alpha = '';
+try {
+  const prev = readFileSync(new URL('theme.css', root), 'utf8');
+  const a = prev.indexOf(ALPHA_START);
+  const b = prev.indexOf(ALPHA_END);
+  if (a !== -1 && b > a) alpha = prev.slice(a, b + ALPHA_END.length) + '\n';
+} catch (err) {
+  alpha = '';
+}
+writeFileSync(new URL('theme.css', root), css + alpha);
+console.log('theme.css: ' + rules.length + ' utility overrides, ' + css.length + ' bytes' + (alpha ? ', alpha block kept (' + alpha.length + ' bytes)' : ''));

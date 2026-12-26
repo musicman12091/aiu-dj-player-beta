@@ -2,8 +2,9 @@
    Same-origin static files only, all paths relative to this file (./), so the
    app runs from any folder. Worker / API requests are network-only: they are
    never answered from or written to the cache. */
-// v6 (deck v5.1): Forged Obsidian & Kintsugi Gold overhaul, Chat-Share, Played Setlist / Suno Bridge.
-const CACHE = 'aiu-deck-shell-v7';
+// v8 (deck v5.1 ALPHA): edge rails over the ZUR stage frame (Obsidian & Kintsugi alpha zones), COPY CHAT LINK, PLAYED Bridge.
+// The ZUR stage is a sibling folder outside this worker's scope (or cross-origin), so it is never cached here.
+const CACHE = 'aiu-deck-shell-v8';
 // Worker routes, in case the Worker is ever served from this same origin.
 const API_PATH = /\/(queue|playlist|submit|unsubmit|login|inbox|inbox\/ack|account\/reset|reset|upload|uploads|audio|resolve|stream|health)\/?$/;
 

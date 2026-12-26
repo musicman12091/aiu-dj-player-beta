@@ -7,7 +7,8 @@
 //   node tools/build-css.mjs                 (index.html and submit.html)
 //   node tools/build-css.mjs submit.html     (one page)
 //
-// Uses Tailwind CSS 3.4.17 via npx (or set TAILWIND_BIN to a local tailwindcss binary).
+// Uses Tailwind CSS 3.4.17 via npx (npx.cmd on Windows), or set TAILWIND_BIN to a local tailwindcss
+// binary or to its CLI script (node_modules/tailwindcss/lib/cli.js).
 
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -33,8 +34,16 @@ for (const page of pages) {
     writeFileSync(content, html.slice(0, a) + html.slice(b + END.length));
     writeFileSync(join(dir, 'in.css'), '@tailwind base;\n@tailwind components;\n@tailwind utilities;\n');
     const args = ['-i', join(dir, 'in.css'), '-o', join(dir, 'out.css'), '--content', content, '--minify'];
-    if (process.env.TAILWIND_BIN) {
-      execFileSync(process.env.TAILWIND_BIN, args, { stdio: 'inherit' });
+    const bin = process.env.TAILWIND_BIN;
+    if (bin && /\.(c|m)?js$/i.test(bin)) {
+      // A tailwindcss CLI script (e.g. node_modules/tailwindcss/lib/cli.js): run it with this Node.
+      execFileSync(process.execPath, [bin, ...args], { stdio: 'inherit' });
+    } else if (bin) {
+      execFileSync(bin, args, { stdio: 'inherit', shell: process.platform === 'win32' });
+    } else if (process.platform === 'win32') {
+      // Windows: npx is npx.cmd, and Node only spawns .cmd files through a shell.
+      const q = (s) => '"' + String(s).replace(/"/g, '\\"') + '"';
+      execFileSync('npx.cmd', ['--yes', 'tailwindcss@3.4.17', ...args].map(q), { stdio: 'inherit', shell: true });
     } else {
       execFileSync('npx', ['--yes', 'tailwindcss@3.4.17', ...args], { stdio: 'inherit' });
     }

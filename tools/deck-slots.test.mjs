@@ -365,3 +365,64 @@ test('v5.1 buildPlayedSunoPayload: resolved suno.com/s/... UUIDs, dedupe in play
     []
   );
 });
+
+// ---------- ALPHA v5.1: COPY CHAT LINK + PLAYED Bridge helpers ----------
+
+test('alpha: getCanonicalShareUrl maps UUID -> suno.com/song, keeps http(s), returns "" otherwise', () => {
+  assert.equal(slots.getCanonicalShareUrl({ songUuid: AAA.toUpperCase(), originalUrl: 'https://suno.com/s/abc' }), 'https://suno.com/song/' + AAA);
+  assert.equal(slots.getCanonicalShareUrl({ songUuid: AAA }), 'https://suno.com/song/' + AAA);
+  assert.equal(slots.getCanonicalShareUrl({ songUuid: 'short-AbCd1234', originalUrl: 'https://suno.com/s/AbCd1234' }), 'https://suno.com/s/AbCd1234');
+  assert.equal(slots.getCanonicalShareUrl({ songUuid: 'yt-dQw4w9WgXcQ', trackType: 'youtube', youtubeId: 'dQw4w9WgXcQ', originalUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' }), 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+  assert.equal(slots.getCanonicalShareUrl({ songUuid: 'x', originalUrl: 'http://example.test/a' }), 'http://example.test/a');
+  // Local files, blob:, file:, javascript:, junk and empty input are not shareable.
+  assert.equal(slots.getCanonicalShareUrl({ songUuid: 'file-abc123', trackType: 'file', originalUrl: 'blob:http://127.0.0.1/abc' }), '');
+  assert.equal(slots.getCanonicalShareUrl({ songUuid: 'file-abc123', trackType: 'file', originalUrl: 'https://looks-ok.test/' }), '');
+  assert.equal(slots.getCanonicalShareUrl({ songUuid: 'x', originalUrl: 'javascript:alert(1)' }), '');
+  assert.equal(slots.getCanonicalShareUrl({ songUuid: 'x', originalUrl: 'file:///C:/song.mp3' }), '');
+  assert.equal(slots.getCanonicalShareUrl({ songUuid: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa' }), ''); // 11 chars in the last group
+  assert.equal(slots.getCanonicalShareUrl(null), '');
+  assert.equal(slots.getCanonicalShareUrl({}), '');
+});
+
+test('alpha: collectPlayedShareUrls copies https:// only, oldest first, deduped', () => {
+  const tracks = [
+    Object.assign(row('p2', BBB, 'B', 'played'), { startedAt: 200 }),
+    Object.assign(row('p1', AAA, 'A', 'played'), { startedAt: 100 }),
+    Object.assign(row('p3', AAA, 'A again', 'played'), { startedAt: 300 }),
+    { id: 'f1', songUuid: 'file-x1', trackType: 'file', title: 'Local', status: 'played', startedAt: 400, originalUrl: 'blob:http://127.0.0.1/x' },
+    { id: 'h1', songUuid: 'zzz', title: 'Plain http', status: 'played', startedAt: 500, originalUrl: 'http://example.test/x' },
+    Object.assign(row('q1', CCC, 'Queued', 'queued'), { startedAt: 50 })
+  ];
+  assert.deepEqual(slots.collectPlayedShareUrls(tracks), ['https://suno.com/song/' + AAA, 'https://suno.com/song/' + BBB]);
+  assert.deepEqual(slots.collectPlayedShareUrls([]), []);
+  assert.deepEqual(slots.collectPlayedShareUrls(null), []);
+});
+
+test('alpha: planPlayedRequeue dedupes, skips active / unlinkable rows, and never mutates state', () => {
+  const state = {
+    nowPlaying: { id: 'np', songUuid: DDD, title: 'Now' },
+    preCue: null,
+    tracks: [
+      Object.assign(row('np', DDD, 'Now', 'playing'), { startedAt: 900 }),
+      Object.assign(row('p1', AAA, 'A', 'played'), { startedAt: 100 }),
+      Object.assign(row('p2', BBB, 'B', 'played'), { startedAt: 200 }),
+      Object.assign(row('p3', AAA, 'A again', 'played'), { startedAt: 300 }),
+      Object.assign(row('p4', CCC, 'C (already queued)', 'played'), { startedAt: 400 }),
+      Object.assign(row('p5', DDD, 'Now (played earlier)', 'played'), { startedAt: 50 }),
+      { id: 'f1', songUuid: 'file-x1', trackType: 'file', title: 'Local', status: 'played', startedAt: 450 },
+      row('q1', CCC, 'C', 'queued')
+    ]
+  };
+  const before = JSON.stringify(state);
+  const plan = slots.planPlayedRequeue(state);
+  assert.deepEqual(plan.rows.map((t) => t.id), ['p1', 'p2']);
+  assert.equal(plan.skippedDuplicate, 1);
+  assert.equal(plan.skippedActive, 2);
+  assert.equal(plan.skippedNoLink, 1);
+  assert.equal(plan.playedCount, 6);
+  assert.equal(JSON.stringify(state), before, 'plan is pure');
+  const empty = slots.planPlayedRequeue({ nowPlaying: null, preCue: null, tracks: [] });
+  assert.equal(empty.playedCount, 0);
+  assert.deepEqual(empty.rows, []);
+  assert.equal(slots.planPlayedRequeue(null).playedCount, 0);
+});

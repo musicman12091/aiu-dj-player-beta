@@ -4,7 +4,7 @@
 
 A single-page DJ deck for running live Suno listening parties from a phone or a desktop window (built for a Samsung Galaxy A57 and a Chrome window shared in Discord).
 
-Current version: **v4.1**
+Current version: **v5.1 ALPHA**
 
 **Guest request page:** https://musicman12091.github.io/aiu-dj-player/submit.html (needs the Worker)
 
@@ -138,6 +138,7 @@ Songs play in Suno's own embedded player. The deck does not download, store, or 
 | v4.1 | ALPHA overhaul | Visible AIU/AUI/"AI: Underground" tags removed (slug, storage keys and Worker header unchanged). Crimson / maroon / blue / gold WCAG AA theme shared through `theme.css`. Header **Reset** opens a confirm dialog; only "Yes, reset" stops playback and clears current + N-1 list, queue, submission and history keys. No autoplay on load or refresh. **Auto-Next** toggle defaults OFF (Pause on End) under the new key `aiu_auto_next_v2`; when ON it stops after the last queued song instead of wrapping. `submit.html` gains a standalone uploader for Suno/YouTube links and .wav/.ogg/.mp3 files with local preview, JSON copy/download and a `SUBMISSION_ENDPOINT` honesty guard. Service-worker cache `aiu-deck-shell-v2`. |
 | v4.2 | Guest submit, live Worker | `submit.html` locked to guests: no back link, no manifest link, no JSON copy/download or developer wording. **Send to DJ** posts to the live Worker's `POST /submit` (Suno links). YouTube links and audio files say "coming soon" and can't be sent. Solid crimson **Send to DJ** with a gold border and focus ring; disabled state is muted maroon with #D4C2B8 text (no opacity); **Clear** is dark maroon with a blue outline. Deck **Reset** with a host key now also clears the shared queue and reports what was cleared (uses `POST /reset` when the Worker lists it, otherwise saves the empty queue). Service-worker cache `aiu-deck-shell-v3`; Worker / API requests network-only. Worker draft 3.5.0 (`/reset`, `/upload`) in the repo, not deployed. |
 | v4.3 | Host audio dropper + YouTube | Inline `.wav`/`.ogg`/`.mp3` drag-and-drop / multi-file picker and YouTube link support (`youtube.com/watch`, `youtu.be/`, `shorts/`, `music.youtube.com`) inside the host Suno card on `index.html` (works even in Read-only mode). Unified mutually-exclusive playback across HTML5 `<audio>`, YouTube iframe (`enablejsapi=1`, `loop=0`, `YT.PlayerState.ENDED`), and Suno embed, with ObjectURL revocation on Remove/Reset/unload and graceful reload handling. Service-worker cache `aiu-deck-shell-v4`. |
+| v5.1 ALPHA | Obsidian & Kintsugi edge rails | Two edge rails over the ZUR stage frame (ZUR's own page, same origin; Stage ON/OFF, `?zurUrl=`), click-through centre, ZUR HUD pill with Left Player shift, Focus (H), canonical Copy Chat Link on Now Playing / queue / Played, PLAYED Bridge (Copy All Links, one-write Re-queue All), text >= 6.1:1, guest page solid #050608. Service-worker cache `aiu-deck-shell-v8`. |
 
 ## Repair verification
 
@@ -179,9 +180,30 @@ The deck's **Reset → Yes, reset** always clears this device. With a host key i
 ## Verification (v4.2)
 
 ```
+node tools/build-css.mjs
 node --test tools/*.test.mjs
 bash tests/run-browser-verify.sh
 ```
+
+Windows PowerShell 5.1 (no bash / ffmpeg needed; fixtures come from `tests/make-fixtures.mjs`):
+
+```
+node tools/build-css.mjs
+node --test tools/audio-reactivity.test.mjs tools/deck-shell.test.mjs tools/deck-slots.test.mjs tools/worker-reset-upload.test.mjs tools/worker-resolve-cache.test.mjs
+powershell -ExecutionPolicy Bypass -File tests\run-browser-verify.ps1              # software GL
+powershell -ExecutionPolicy Bypass -File tests\run-browser-verify.ps1 -Gpu d3d11   # ANGLE Direct3D 11
+```
+
+## ALPHA v5.1: ZUR stage overlay
+
+- `#zur-stage-frame` (fixed, inset 0, z-index 0, `allow="autoplay; microphone; display-capture; fullscreen; screen-wake-lock"`) loads ZUR's own page, without `#embed=stage`, so ZUR's native HUD runs in the frame. The URL is `../aiu-zur-visualizer/` (same origin) on github.io and on the local `127.0.0.1:8765` server, and `https://musicman12091.github.io/aiu-zur-visualizer/` anywhere else. `?zurUrl=` overrides it (https, or http on localhost / 127.0.0.1) and is used as given. **Stage: ON/OFF** navigates the frame to `about:blank` and is remembered in `aiu_zur_stage_v1` (Reset keeps it).
+- No top bar and no centre grid. `main.deck-shell` has `pointer-events: none`, so a click between the rails reaches the stage frame (ZUR's HUD toggle and its stage gestures). From 900px up two fixed rails take pointer input: the Left Player (`#leftPlayerRail`, Zone A, left 12px, 304px wide, `rgba(8,9,13,0.86)`: header with Stage ON/OFF, ZUR HUD, Focus (H), Reset, then Now Playing, Suno embed, `#nativeAudioPlayer`, Up Next, Auto-Next, transport, the paste-add bar) and the Right Playlist (`#rightPlaylistRail`, Zone B, right 12px, 304px wide, `rgba(8,9,13,0.78)`: Active Playlist, PLAYED / FAILED). Below 900px the rails stack, each `calc(100vw - 24px)` wide. 1px `rgba(212,175,55,0.24)` seams, inset bevel, tabular numbers, no `backdrop-filter`. **Focus (H)** slides Zone B off to the right with transform / opacity / pointer-events (plus `inert`); nothing unmounts. Esc leaves Focus. H and Esc are ignored while typing, and go to ZUR while the stage frame has keyboard focus.
+- ZUR HUD (same origin only): on each load of the stage frame the deck hides ZUR's `.control-hud` once, then follows it with a `MutationObserver`. While the HUD is showing, from 900px up, the Left Player moves by `translate3d(276px, 28px, 0)` and returns when it closes. The **ZUR HUD** pill works ZUR's own HUD toggle; cross-origin, where the HUD cannot be read, the pill moves the Left Player itself. Nothing listens to window blur.
+- The ZUR pills (Chill / Club / Chaos / Next Look / Hold) are hidden; ZUR's HUD has those controls. Their `zur:command` helpers remain (`{ type: 'zur:command', action, value, requestId }` to `new URL(frame.src).origin`, 250 ms cooldown), and only a `#embed=stage` page answers them.
+- `tests/static-server.mjs` serves this repo under `/aiu-dj-player/` and the sibling `..\aiu-zur-visualizer` under `/aiu-zur-visualizer/`, so the stage is same-origin locally as it is on github.io. `tests\run-browser-verify.ps1` reuses a server that answers 200 for both folders on port 8765 (it starts and stops its own only when the port is closed). The browser scenarios give the stage frame a stub with ZUR's HUD contract; with `-Gpu d3d11` the `alpha-zur` scenarios also load the real sibling ZUR repo at 1280x720 and 412x915 (`-Zur stub` skips them, `-Zur real` forces them).
+- **Copy Chat Link** (Now Playing, every queue row, every Played row) copies `getCanonicalShareUrl(item)`: Suno UUID → `https://suno.com/song/<uuid>`, else the item's http(s) link, else disabled (local files). `clipboard.writeText` and `execCommand('copy')` both run synchronously in the click; the button shows COPIED for 1.4 s.
+- **PLAYED Bridge**: **Copy All Links** copies every https:// Played link (oldest first, deduped). **Re-queue All** appends Played songs that have a link and are not already queued, in one deck-state write; an empty or fully-queued Played list writes nothing.
+- Custom CSS lives in `theme.css` between `/* alpha-v51:start */` and `/* alpha-v51:end */`; `tools/build-theme.mjs` keeps that block, `tools/build-css.mjs` only rewrites the Tailwind block in each page. Service-worker cache `aiu-deck-shell-v8`.
 
 Network interception is switched on before the first page load. Every non-local request is answered by the mock (Worker), a stub (Suno embeds) or an empty 204, and the run counts any request that got past it (must be 0). It checks that `submit.html` has no route to the deck and no developer wording, that **Send to DJ** posts the right JSON to `/submit` (mocked success and failures), that YouTube and files can't be sent, the button colours, and both deck Reset paths (`/reset` and the empty `/queue`).
 

@@ -6,7 +6,9 @@
 // gets a mock, everything else gets an empty 204. Nothing reaches production:
 // interception is enabled before the first navigation, and every outbound
 // request the page starts is matched against what was intercepted (leak count).
-// Run through tests/run-browser-verify.sh (server + 90s timeout + cleanup trap).
+// The deck's stage frame is same-origin here (../aiu-zur-visualizer/): it gets a stub with ZUR's HUD
+// contract, or the real sibling ZUR repo in the alpha-zur scenarios (DECK_ZUR=real).
+// Run through tests/run-browser-verify.ps1 (Windows) or tests/run-browser-verify.sh (server, timeout, cleanup).
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, readFileSync, readdirSync, existsSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -20,6 +22,30 @@ const ORIGIN = 'http://127.0.0.1:' + PORT;
 const BASE = ORIGIN + '/aiu-dj-player/';
 const DEBUG_PORT = 9343;
 const CHROME = process.env.CHROME || 'google-chrome';
+// DECK_GPU=d3d11 drives Chrome with ANGLE on Direct3D 11 (hardware GPU) instead of --disable-gpu.
+const GPU_MODE = (process.env.DECK_GPU || 'off').toLowerCase();
+// DECK_ONLY=alpha runs only the ALPHA v5.1 stage scenarios.
+const ONLY = (process.env.DECK_ONLY || '').toLowerCase();
+// ZUR_LIVE=1 lets the real ZUR stage load from musicman12091.github.io (everything else stays intercepted).
+const ZUR_LIVE = process.env.ZUR_LIVE === '1';
+const ZUR_ORIGIN = 'https://musicman12091.github.io';
+const ZUR_STAGE_RE = /^https:\/\/musicman12091\.github\.io\/aiu-zur-visualizer\//;
+// The deck's default stage on 127.0.0.1:8765 is the sibling folder, same origin (../aiu-zur-visualizer/).
+const ZUR_LOCAL = ORIGIN + '/aiu-zur-visualizer/';
+// 'stub' answers that folder with ZUR_STUB (fast, deterministic); 'real' lets the sibling ZUR repo load
+// from the local server (the alpha-zur scenarios).
+let zurLocalMode = 'stub';
+// ZUR stage stub: a neon gradient with ZUR's HUD contract (.control-hud shown on boot, a click on #stage
+// toggles .is-hidden, #btn-hide-hud hides, #hud-toggle collapses). It acknowledges every bridge message.
+const ZUR_STUB = '<!doctype html><title>ZUR stage stub</title><style>html,body{margin:0;height:100%}#stage{position:fixed;inset:0;background:radial-gradient(circle at 30% 30%,#7a1cff 0,#14062e 45%,#02030a 100%)}' +
+  '#hud-root{position:fixed;z-index:10;inset:12px auto 12px 12px}.hud{box-sizing:border-box;width:min(410px,calc(100vw - 24px));padding:12px;background:#101018;color:#eee;font:12px sans-serif}.hud.is-hidden{display:none}.hud.is-collapsed .hud-body{display:none}</style>' +
+  '<body><div id="stage"></div><div id="hud-root"></div><script>(function(){var root=document.getElementById("hud-root");var p=document.createElement("aside");p.className="hud control-hud";p.id="hud";' +
+  'p.innerHTML=\'<button id="btn-hide-hud" type="button">Hide HUD</button><button id="hud-toggle" type="button">ZUR</button><div class="hud-body">stub hud</div>\';root.appendChild(p);' +
+  'function setHidden(h){p.classList.toggle("is-hidden",h);root.classList.toggle("is-hidden",h)}' +
+  'document.getElementById("btn-hide-hud").addEventListener("click",function(){setHidden(true)});' +
+  'document.getElementById("hud-toggle").addEventListener("click",function(){p.classList.toggle("is-collapsed")});' +
+  'document.getElementById("stage").addEventListener("click",function(e){if(e.target!==this)return;setHidden(!p.classList.contains("is-hidden"))});' +
+  'addEventListener("message",function(e){try{parent.postMessage({type:"zur:stub-ack",origin:e.origin,data:e.data},"*")}catch(x){}});})();</script>';
 const T0 = Date.now();
 const log = (...a) => console.log('[T+' + ((Date.now() - T0) / 1000).toFixed(1) + 's]', ...a);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -44,12 +70,15 @@ const profile = mkdtempSync(join(tmpdir(), 'djdeck-chrome-'));
 const downloads = resolve(repo, 'scratch/downloads');
 mkdirSync(downloads, { recursive: true });
 for (const f of readdirSync(downloads)) rmSync(join(downloads, f), { force: true });
+const gpuArgs = GPU_MODE === 'd3d11'
+  ? ['--use-gl=angle', '--use-angle=d3d11', '--ignore-gpu-blocklist', '--enable-gpu-rasterization', '--enable-webgl']
+  : ['--disable-gpu'];
 const chrome = spawn(CHROME, [
   '--headless=new', '--remote-debugging-port=' + DEBUG_PORT, '--user-data-dir=' + profile,
-  '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--no-sandbox', '--mute-audio',
+  '--no-first-run', '--no-default-browser-check', ...gpuArgs, '--no-sandbox', '--mute-audio',
   '--disable-extensions', '--disable-component-extensions-with-background-pages',
   '--disable-features=site-per-process,IsolateOrigins,Translate,MediaRouter', '--disable-site-isolation-trials',
-  '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1',
+  '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1' + (ZUR_LIVE ? ' , EXCLUDE musicman12091.github.io' : ''),
   'about:blank'
 ], { stdio: ['ignore', 'ignore', 'pipe'] });
 let chromeErr = '';
@@ -107,8 +136,20 @@ class CDP {
 }
 
 let cdp, sid;
+const frameUrls = new Map(); // frameId -> url
+function inZurFrame(contextId) {
+  const fid = ctxFrame.get(contextId);
+  if (!fid || fid === topFrameId) return false;
+  const url = frameUrls.get(fid) || '';
+  return ZUR_STAGE_RE.test(url) || url.startsWith(ZUR_ORIGIN + '/') || url.startsWith(ZUR_LOCAL);
+}
+const badResponses = [];    // HTTP >= 400 answers from the local server (deck or sibling ZUR files)
 const errors = [];          // console.error, uncaught exceptions, Log errors
 const embedLoads = [];      // every Suno embed URL any frame requested
+const zurLoads = [];        // every ZUR stage request (stubbed unless ZUR_LIVE)
+const zurFrameErrors = [];  // console / page errors raised inside the ZUR stage frame (reported, not deck errors)
+const ctxFrame = new Map(); // executionContextId -> frameId
+let topFrameId = null;
 const workerCalls = [];     // mock Worker requests
 const externalBlocked = []; // other third-party requests (answered 204)
 const pausedIds = new Set(); // network ids of every request the interceptor answered or continued
@@ -197,8 +238,26 @@ async function onPaused(m) {
   const method = p.request.method;
   if (p.networkId) pausedIds.add(p.networkId);
   try {
-    if (url.startsWith(ORIGIN) || !/^https?:/i.test(url)) {
+    if (url.startsWith(ZUR_LOCAL)) {
+      // Same-origin stage (the deck's default here): the real sibling ZUR repo, or the stub.
+      zurLoads.push({ phase, url: url.slice(0, 160), at: Date.now(), local: zurLocalMode });
+      if (zurLocalMode === 'real') {
+        await cdp.send('Fetch.continueRequest', { requestId: p.requestId }, m.sessionId);
+      } else {
+        await cdp.send('Fetch.fulfillRequest', { requestId: p.requestId, responseCode: 200,
+          responseHeaders: [{ name: 'Content-Type', value: 'text/html' }], body: b64(ZUR_STUB) }, m.sessionId);
+      }
+    } else if (url.startsWith(ORIGIN) || !/^https?:/i.test(url)) {
       await cdp.send('Fetch.continueRequest', { requestId: p.requestId }, m.sessionId);
+    } else if (ZUR_STAGE_RE.test(url) || (ZUR_LIVE && url.startsWith(ZUR_ORIGIN + '/'))) {
+      zurLoads.push({ phase, url, at: Date.now() });
+      if (ZUR_LIVE) {
+        await cdp.send('Fetch.continueRequest', { requestId: p.requestId }, m.sessionId);
+      } else {
+        // Cross-origin stage (the fallback URL, or ?zurUrl=): the same stub.
+        await cdp.send('Fetch.fulfillRequest', { requestId: p.requestId, responseCode: 200,
+          responseHeaders: [{ name: 'Content-Type', value: 'text/html' }], body: b64(ZUR_STUB) }, m.sessionId);
+      }
     } else if (/^https:\/\/suno\.com\/embed\//.test(url)) {
       embedLoads.push({ phase, url, at: Date.now() });
       await cdp.send('Fetch.fulfillRequest', { requestId: p.requestId, responseCode: 200,
@@ -253,13 +312,29 @@ async function setupPage() {
       const u = m.params.request.url;
       if (/^https?:/i.test(u) && !u.startsWith(ORIGIN)) outbound.set(m.params.requestId, { phase, method: m.params.request.method, url: u.slice(0, 120) });
     }
+    else if (m.method === 'Network.responseReceived') {
+      const rs = m.params.response;
+      if (rs && rs.status >= 400 && String(rs.url).startsWith(ORIGIN)) badResponses.push({ phase, status: rs.status, url: String(rs.url).slice(0, 160) });
+    }
+    else if (m.method === 'Runtime.executionContextCreated') {
+      const c = m.params.context;
+      if (c && c.auxData && c.auxData.frameId) ctxFrame.set(c.id, c.auxData.frameId);
+    } else if (m.method === 'Page.frameNavigated') {
+      const f = m.params.frame;
+      frameUrls.set(f.id, f.url || '');
+      if (!f.parentId) topFrameId = f.id;
+    }
     else if (m.method === 'Runtime.consoleAPICalled' && (m.params.type === 'error' || m.params.type === 'assert')) {
-      errors.push({ phase, kind: 'console.' + m.params.type, text: m.params.args.map((a) => a.value !== undefined ? String(a.value) : a.description || '').join(' ').slice(0, 300) });
+      const entry = { phase, kind: 'console.' + m.params.type, text: m.params.args.map((a) => a.value !== undefined ? String(a.value) : a.description || '').join(' ').slice(0, 300) };
+      (inZurFrame(m.params.executionContextId) ? zurFrameErrors : errors).push(entry);
     } else if (m.method === 'Runtime.exceptionThrown') {
       const d = m.params.exceptionDetails;
-      errors.push({ phase, kind: 'pageerror', text: ((d.exception && d.exception.description) || d.text || '').slice(0, 300) });
+      const entry = { phase, kind: 'pageerror', text: ((d.exception && d.exception.description) || d.text || '').slice(0, 300) };
+      (inZurFrame(d.executionContextId) ? zurFrameErrors : errors).push(entry);
     } else if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error') {
-      errors.push({ phase, kind: 'log.' + m.params.entry.source, text: (m.params.entry.text + ' ' + (m.params.entry.url || '')).slice(0, 300) });
+      const entry = { phase, kind: 'log.' + m.params.entry.source, text: (m.params.entry.text + ' ' + (m.params.entry.url || '')).slice(0, 300) };
+      const entryUrl = String(m.params.entry.url || '');
+      (ZUR_STAGE_RE.test(entryUrl) || entryUrl.startsWith(ZUR_ORIGIN + '/') || entryUrl.startsWith(ZUR_LOCAL) ? zurFrameErrors : errors).push(entry);
     }
   });
 }
@@ -343,23 +418,27 @@ window.__probe = {
     return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
   },
   ratio(a, b) { const x = this.lum(a), y = this.lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); },
-  bgOf(el) {
+  bgOf(el, stageBase) {
     const layers = [];
+    let reachedRoot = false;
     for (let e = el; e; e = e.parentElement) {
       const c = this.parse(getComputedStyle(e).backgroundColor);
+      if (stageBase && (e === document.body || e === document.documentElement)) { reachedRoot = true; break; }
       if (c[3] > 0) layers.push(c);
       if (c[3] >= 1) break;
     }
-    let base = layers.length && layers[layers.length - 1][3] >= 1 ? layers.pop() : [255, 255, 255, 1];
+    let base = reachedRoot ? stageBase.concat([1]) : (layers.length && layers[layers.length - 1][3] >= 1 ? layers.pop() : [255, 255, 255, 1]);
     for (let i = layers.length - 1; i >= 0; i--) base = this.over(layers[i], base);
     return base;
   },
   opacity(el) { let o = 1; for (let e = el; e; e = e.parentElement) o *= Number(getComputedStyle(e).opacity); return o; },
-  contrast() {
+  // minNeed: one floor for every text node (ALPHA uses 6.1). stageBase: [r,g,b] painted behind the
+  // translucent zones instead of the page background (models a bright ZUR frame behind the deck).
+  contrast(minNeed, stageBase) {
     const out = { checked: 0, skippedDisabled: 0, min: 99, minAt: '', failures: [] };
     const seen = new Set();
     const consider = (el, fgCss, label) => {
-      const bg = this.bgOf(el);
+      const bg = this.bgOf(el, stageBase);
       let fg = this.parse(fgCss);
       fg = this.over(fg, bg);
       const op = this.opacity(el);
@@ -368,7 +447,7 @@ window.__probe = {
       const size = parseFloat(cs.fontSize);
       const bold = Number(cs.fontWeight) >= 700;
       const large = size >= 24 || (size >= 18.66 && bold);
-      const need = large ? 3 : 4.5;
+      const need = minNeed || (large ? 3 : 4.5);
       const r = this.ratio(fg, bg);
       out.checked++;
       if (r < out.min) { out.min = r; out.minAt = label; }
@@ -401,7 +480,9 @@ async function shot(name) {
   writeFileSync(join(shotsDir, name + '.png'), Buffer.from(r.data, 'base64'));
 }
 
-async function installProbes() { await evaluate(PROBES + '; true'); }
+async function installProbes() {
+  await evaluate(PROBES + '; window.__zurAcks = []; window.addEventListener("message", function (e) { if (e.data && e.data.type === "zur:stub-ack") window.__zurAcks.push({ from: e.origin, deckOrigin: e.data.origin, data: e.data.data, at: performance.now() }); }); true');
+}
 
 // ---------- seed data ----------
 const U = (n) => '1111111' + n + '-2222-4333-8444-55555555555' + n;
@@ -461,9 +542,14 @@ async function deckScenario(vp) {
     (await evaluate('window.__aiuDeck.autoNext() === false && document.getElementById("btnAutoToggle").getAttribute("aria-pressed") === "false" && window.__probe.visible(document.getElementById("btnAutoToggle")) && localStorage.getItem("aiu_auto_next_v2") === null')));
 
   // (b) v5.1 broadcast header + (f) contrast on every tab
-  const hdrCheck = await evaluate('(() => { const h1 = document.querySelector("header h1"); const sub = document.querySelector("header .deck-brand-sub"); const onAir = document.getElementById("onAirPill"); const ov = document.getElementById("btnStageOverlay"); return { h1: h1 && h1.textContent.trim(), sub: sub && sub.textContent.trim(), onAir: onAir && onAir.textContent.trim(), hasOverlayBtn: !!ov }; })()');
-  check(G, 'b v5.1 header shows AI: UNDERGROUND + AFTERPARTY HOST DECK + ON AIR + STAGE OVERLAY',
-    hdrCheck.h1 === 'AI: UNDERGROUND' && hdrCheck.sub === 'AFTERPARTY HOST DECK' && /ON AIR/i.test(hdrCheck.onAir || '') && hdrCheck.hasOverlayBtn, hdrCheck);
+  const hdrCheck = await evaluate(`(() => {
+    const h1 = document.querySelector('#leftPlayerRail > #deckHeader h1'); const onAir = document.getElementById('onAirPill');
+    return { h1: h1 && h1.textContent.replace(/\\s+/g, ' ').trim(), onAir: onAir && onAir.getAttribute('aria-label'), onAirShown: !!onAir && onAir.getClientRects().length > 0,
+      buttons: [...document.querySelectorAll('#deckHeader > button')].map((b) => b.textContent.trim()), topBar: !!document.querySelector('body > header, .deck-header') };
+  })()`);
+  check(G, 'b v5.1 Left Player header: AI: UNDERGROUND · AFTERPARTY HOST DECK badge + ON AIR + Stage ON/OFF + ZUR HUD + Focus (H) + Reset; no top bar',
+    /AI: UNDERGROUND · AFTERPARTY HOST DECK$/.test(hdrCheck.h1 || '') && /ON AIR/i.test(hdrCheck.onAir || '') && hdrCheck.onAirShown && !hdrCheck.topBar &&
+    JSON.stringify(hdrCheck.buttons) === JSON.stringify(['Stage: ON', 'ZUR HUD', 'Focus (H)', 'Reset']), hdrCheck);
   const contrast = [];
   contrast.push(await evaluate('window.__probe.contrast()'));
   await evaluate('window.scrollTo(0, 0)');
@@ -590,7 +676,8 @@ async function hostDropperScenario(vp) {
   const rgb = (c) => (c.match(/\d+/g) || []).slice(0, 3).map(Number);
   const btnRatio = ratio(rgb(ui.btnColor), rgb(ui.btnBg));
   check(G, 'h0 Suno card updated for Discord/Suno/YouTube + multi-file audio dropper; Local PC active (no Read-only); AA contrast',
-    /YouTube/.test(ui.ph) && ui.hasDrop && ui.multi && !ui.oldLink && /Local PC/i.test(ui.syncChip) && ui.btnH >= 40 && btnRatio >= 4.5,
+    // Touch layout keeps 44px targets; the fixed rails (>= 900px, mouse) use 34px controls.
+    /YouTube/.test(ui.ph) && ui.hasDrop && ui.multi && !ui.oldLink && /Local PC/i.test(ui.syncChip) && ui.btnH >= (vp === 'mobile' ? 44 : 34) && btnRatio >= 4.5,
     { placeholder: ui.ph, syncChip: ui.syncChip, btnHeight: Math.round(ui.btnH) + 'px', btnContrast: btnRatio.toFixed(2) + ':1' });
 
   // (b) Select real .wav, .ogg, .mp3 files in Read-only mode -> added directly to Playlist
@@ -906,8 +993,8 @@ async function submitScenario(vp) {
   const styles = await evaluate('(() => { const s = document.getElementById("upSend"); const c = document.getElementById("upClear"); const pick = (el) => { const cs = getComputedStyle(el); return { bg: cs.backgroundColor, color: cs.color, border: cs.borderTopColor, opacity: cs.opacity }; }; const off = pick(s); s.disabled = false; const on = pick(s); s.disabled = true; let focus = ""; for (const sh of document.styleSheets) { try { for (const r of sh.cssRules) if (r.selectorText === ".btn-send:focus-visible") focus = r.style.outline; } catch (e) {} } return { on, off, clear: pick(c), focus }; })()');
   const rgb = (c) => (c.match(/\d+/g) || []).slice(0, 3).map(Number);
   const offRatio = ratio(rgb(styles.off.color), rgb(styles.off.bg));
-  check(G, 'e12 Send #C81E3A/#FFFFFF + gold #F5C451 border/focus; disabled muted maroon #D4C2B8 (opacity 1); Clear dark maroon + #3B82F6 outline',
-    styles.on.bg === 'rgb(200, 30, 58)' && styles.on.color === 'rgb(255, 255, 255)' && styles.on.border === 'rgb(245, 196, 81)' && styles.on.opacity === '1' &&
+  check(G, 'e12 Send #A8172F/#FFFFFF (>= 6.1:1) + gold #F5C451 border/focus; disabled muted maroon #D4C2B8 (opacity 1); Clear dark maroon + #3B82F6 outline',
+    styles.on.bg === 'rgb(168, 23, 47)' && styles.on.color === 'rgb(255, 255, 255)' && styles.on.border === 'rgb(245, 196, 81)' && styles.on.opacity === '1' &&
     styles.off.color === 'rgb(212, 194, 184)' && styles.off.opacity === '1' && offRatio >= 4.5 && /245, 196, 81|#f5c451/i.test(styles.focus) &&
     styles.clear.border === 'rgb(59, 130, 246)' && styles.clear.bg === 'rgb(42, 11, 20)' && styles.clear.opacity === '1',
     Object.assign({ disabledContrast: offRatio.toFixed(2) + ':1' }, styles));
@@ -978,7 +1065,7 @@ async function submitScenario(vp) {
 }
 
 
-// ---------- v5.1 Forged Obsidian & Kintsugi Gold + Chat-Share + Setlist/Suno Bridge + Stage Overlay ----------
+// ---------- v5.1 Forged Obsidian & Kintsugi Gold + Chat-Share + Setlist/Suno Bridge + Stage Focus ----------
 async function v51KintsugiScenario(vp) {
   const G = 'v51-kintsugi/' + vp;
   phase = G;
@@ -1013,14 +1100,14 @@ async function v51KintsugiScenario(vp) {
       svgCount: svgs.length,
       svgBadCount: svgBad.length,
       copyIdleDisabled,
-      swHasV6: swText.includes('aiu-deck-shell-v7'),
+      swHasV6: swText.includes('aiu-deck-shell-v8'),
       swHasTex: swText.includes('./assets/obsidian-bg.webp'),
       hasLeadingAssets
     };
   })()`);
-  check(G, 'v1 obsidian texture 200 OK, zero backdrop-filter, pointer-events:none on all kintsugi SVGs, sw v7, 0 leading /assets/',
+  check(G, 'v1 obsidian texture 200 OK, zero backdrop-filter, pointer-events:none on all kintsugi SVGs, sw v8, 0 leading /assets/',
     visualAudit.bgHasObsidian && visualAudit.texStatus === 200 && visualAudit.hdrBackdrop === 'none' &&
-    visualAudit.svgCount >= 12 && visualAudit.svgBadCount === 0 && visualAudit.copyIdleDisabled === true &&
+    visualAudit.svgCount === 8 && visualAudit.svgBadCount === 0 && visualAudit.copyIdleDisabled === true &&
     visualAudit.swHasV6 && visualAudit.swHasTex && !visualAudit.hasLeadingAssets, visualAudit);
 
   // (2) Test SEND TO SUNO PLAYLIST empty guard when 0 played tracks
@@ -1032,6 +1119,9 @@ async function v51KintsugiScenario(vp) {
   const emptyGuardToast = await evaluate('document.getElementById("deckToast").textContent.trim()');
   check(G, 'v2 SEND TO SUNO PLAYLIST empty guard shows exact toast',
     emptyGuardToast === 'No played Suno tracks to export yet', { toast: emptyGuardToast });
+  const bridgeEmpty = await evaluate('({ copyAll: document.getElementById("btnCopyAllPlayed").disabled, requeue: document.getElementById("btnRequeueAllPlayed").disabled, writes: window.__aiuDeck.persistWrites() })');
+  check(G, 'v2b PLAYED Bridge empty guards: Copy All Links + Re-queue All disabled with 0 played',
+    bridgeEmpty.copyAll === true && bridgeEmpty.requeue === true, bridgeEmpty);
   // EXPORT SETLIST disabled while played.length === 0 (fresh deck)
   const expEmpty = `(async () => {
     const b = document.getElementById('btnExportSetlist');
@@ -1081,9 +1171,9 @@ async function v51KintsugiScenario(vp) {
       lastCopied: b.dataset.lastCopied || ''
     };
   })()`);
-  check(G, 'v3 COPY CHAT LINK enabled on Suno track, sets data-last-copied, flashes COPIED ✓',
+  check(G, 'v3 COPY CHAT LINK enabled on Suno track, copies the canonical https://suno.com/song/<uuid>, flashes COPIED ✓',
     !copySuno.disabled && copySuno.text === 'COPIED ✓' && copySuno.isCopied &&
-    copySuno.lastCopied.startsWith('Now Playing: ') && copySuno.lastCopied.includes('https://suno.com/song/' + sunoUuid), copySuno);
+    copySuno.lastCopied === 'https://suno.com/song/' + sunoUuid, copySuno);
 
   // Capture AFTER main deck screenshot (with Now Playing + Up Next + Obsidian/Kintsugi styling)
   mkdirSync(resolve(repo, 'scratch/after-v51'), { recursive: true });
@@ -1105,12 +1195,10 @@ async function v51KintsugiScenario(vp) {
     expAfterPlayed.played >= 1 && expAfterPlayed.disabled === false, expAfterPlayed);
   await sleep(500);
 
-  // Test COPY CHAT LINK on local .mp3 omits blob: URL
-  await click('#btnCopyChatLink');
-  await sleep(120);
-  const copyLocal = await evaluate('document.getElementById("btnCopyChatLink").dataset.lastCopied || ""');
-  check(G, 'v4 COPY CHAT LINK on local audio omits blob:/file: URL',
-    copyLocal.startsWith('Now Playing: ') && !copyLocal.includes('blob:') && !copyLocal.includes(' | '), { lastCopied: copyLocal });
+  // COPY CHAT LINK on local .mp3: no shareable link, so the button is disabled and copies nothing new
+  const copyLocal = await evaluate('(() => { const b = document.getElementById("btnCopyChatLink"); const before = b.dataset.lastCopied || ""; b.click(); return { disabled: b.disabled, before, after: b.dataset.lastCopied || "" }; })()');
+  check(G, 'v4 COPY CHAT LINK disabled on local audio (no blob:/file: link ever copied)',
+    copyLocal.disabled === true && copyLocal.after === copyLocal.before && !/blob:|file:/.test(copyLocal.after), copyLocal);
 
   // Reload keeps played history and the enabled state
   await navigate(BASE + 'index.html');
@@ -1142,37 +1230,39 @@ async function v51KintsugiScenario(vp) {
     fallbackToast === 'Local Suno Bridge extension not detected — setlist copied to clipboard', { toast: fallbackToast });
   await evaluate('document.getElementById("historyDrawer").open = false; true');
 
-  // (4) Test STAGE OVERLAY + HIDE RAIL + 0 mobile overflow + scoped Esc + live <audio> DOM identity preserved
+  // (4) STAGE FOCUS: Zone B collapses (CSS only), 0 mobile overflow, scoped Esc, live <audio>/Suno DOM identity preserved
   await evaluate('window.__v51AudioRef = document.getElementById("nativeAudioPlayer"); window.__v51SunoRef = document.getElementById("sunoEmbedFrame"); true');
-  await click('#btnStageOverlay');
-  await sleep(250);
+  await click('#btnStageFocus');
+  await sleep(300);
+  await settle('#rightPlaylistRail');
   const overlayShot = await S('Page.captureScreenshot', { format: 'png' });
-  writeFileSync(resolve(repo, 'scratch/after-v51/after-' + vp + '-overlay.png'), Buffer.from(overlayShot.data, 'base64'));
+  writeFileSync(resolve(repo, 'scratch/after-v51/after-' + vp + '-focus.png'), Buffer.from(overlayShot.data, 'base64'));
   const overlayContrast = await evaluate('window.__probe.contrast()');
 
   const overlayState = await evaluate(`(() => {
-    const on = document.body.classList.contains('stage-overlay');
-    const railHidden = document.body.classList.contains('overlay-rail-hidden');
+    const on = document.body.classList.contains('stage-focus');
+    const b = document.getElementById('rightPlaylistRail');
+    const cs = getComputedStyle(b);
     const overflow = document.documentElement.scrollWidth - window.innerWidth;
     const sameAudio = document.getElementById('nativeAudioPlayer') === window.__v51AudioRef;
     const sameSuno = document.getElementById('sunoEmbedFrame') === window.__v51SunoRef;
-    return { on, railHidden, overflow, sameAudio, sameSuno };
+    return { on, zoneBOpacity: cs.opacity, zoneBPointer: cs.pointerEvents, zoneBInert: b.inert, overflow, sameAudio, sameSuno };
   })()`);
-  const mobileRailOk = vp === 'mobile' ? overlayState.railHidden === true : overlayState.railHidden === false;
-  check(G, 'v7 STAGE OVERLAY active, mobile defaults HIDE RAIL with 0 horizontal overflow, live playback DOM identity preserved',
-    overlayState.on && mobileRailOk && overlayState.overflow <= 0 && overlayState.sameAudio && overlayState.sameSuno, overlayState);
+  check(G, 'v7 STAGE FOCUS collapses Zone B (opacity 0, pointer-events none, inert), 0 horizontal overflow, playback DOM identity preserved',
+    overlayState.on && overlayState.zoneBOpacity === '0' && overlayState.zoneBPointer === 'none' && overlayState.zoneBInert && overlayState.overflow <= 0 && overlayState.sameAudio && overlayState.sameSuno, overlayState);
 
-  // Scoped Esc: while historyDrawer is open, Esc must NOT exit Stage Overlay
-  await evaluate('document.body.classList.remove("overlay-rail-hidden"); document.getElementById("historyDrawer").open = true; true');
+  // Scoped Esc: focus inside a text field keeps Stage Focus; Esc outside inputs exits it
+  await evaluate('(() => { const i = document.createElement("input"); i.type = "text"; i.id = "__escProbe"; i.style.cssText = "position:fixed;top:0;left:0;z-index:99"; document.body.appendChild(i); i.focus(); return true; })()');
   await S('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
   await sleep(100);
-  const stillOverlayWithDrawer = await evaluate('document.body.classList.contains("stage-overlay")');
-  await evaluate('document.getElementById("historyDrawer").open = false; if (document.activeElement) document.activeElement.blur(); true');
+  const stillOverlayWithDrawer = await evaluate('document.body.classList.contains("stage-focus")');
+  await evaluate('document.getElementById("__escProbe").remove(); if (document.activeElement) document.activeElement.blur(); true');
   await S('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
-  await sleep(150);
-  const exitedOnCleanEsc = await evaluate('!document.body.classList.contains("stage-overlay") && document.getElementById("nativeAudioPlayer") === window.__v51AudioRef');
-  check(G, 'v8 scoped Esc ignores open drawer and exits Stage Overlay cleanly when outside inputs/drawers, preserving <audio> DOM',
-    stillOverlayWithDrawer && exitedOnCleanEsc, { stillOverlayWithDrawer, exitedOnCleanEsc });
+  await sleep(300);
+  await settle('#rightPlaylistRail');
+  const exitedOnCleanEsc = await evaluate('!document.body.classList.contains("stage-focus") && document.getElementById("nativeAudioPlayer") === window.__v51AudioRef && getComputedStyle(document.getElementById("rightPlaylistRail")).opacity === "1"');
+  check(G, 'v8 scoped Esc ignores text fields and exits Stage Focus cleanly outside inputs, preserving <audio> DOM',
+    stillOverlayWithDrawer && exitedOnCleanEsc, { stillFocusedWhileTyping: stillOverlayWithDrawer, exitedOnCleanEsc });
 
   // Contrast audit across main, drawer, and overlay states
   const mainContrast = await evaluate('window.__probe.contrast()');
@@ -1180,7 +1270,7 @@ async function v51KintsugiScenario(vp) {
     (a, c) => ({ checked: a.checked + c.checked, min: Math.min(a.min, c.min), minAt: c.min < a.min ? c.minAt : a.minAt, failures: a.failures.concat(c.failures) }),
     { checked: 0, min: 99, minAt: '', failures: [] }
   );
-  check(G, 'v9 WCAG AA >= 4.5:1 across kintsugi main, Played drawer, and Stage Overlay',
+  check(G, 'v9 WCAG AA >= 4.5:1 across kintsugi main, Played drawer, and Stage Focus',
     allC.failures.length === 0, { textNodesChecked: allC.checked, minRatio: allC.min, minAt: allC.minAt, failures: allC.failures.slice(0, 6) });
 
   // Clear played (tap twice) disables EXPORT SETLIST again; confirmed Reset + reload stays disabled
@@ -1206,6 +1296,645 @@ async function v51KintsugiScenario(vp) {
   check(G, 'a 0 console errors / 0 page errors / 0 404s in v51KintsugiScenario', mine.length === 0, mine.length ? mine.slice(0, 5) : 'console=0 page=0');
 }
 
+// ---------- ALPHA v5.1: Obsidian & Kintsugi edge rails over the ZUR stage (ZUR's own page, same origin) ----------
+const ALPHA_MIN = 6.1;
+const STAGE_BRIGHT = [219, 219, 219]; // brightest ZUR pixel (guardNeon luma cap 0.86) painted behind the zones
+// The deck's default stage src: the sibling folder on 127.0.0.1:8765, the absolute fallback on any other port.
+const ZUR_FALLBACK = 'https://musicman12091.github.io/aiu-zur-visualizer/';
+const ZUR_DEFAULT = PORT === 8765 ? '../aiu-zur-visualizer/' : ZUR_FALLBACK;
+const ZUR_STAGE_ORIGIN = PORT === 8765 ? ORIGIN : ZUR_ORIGIN;
+const ZUR_ALLOW = 'autoplay; microphone; display-capture; fullscreen; screen-wake-lock';
+const HUD_SHIFT = 'matrix(1, 0, 0, 1, 276, 28)'; // translate3d(276px, 28px, 0)
+// DECK_ZUR=real (default with DECK_GPU=d3d11) also runs the alpha-zur scenarios against the real sibling ZUR repo.
+const ZUR_REAL = (process.env.DECK_ZUR || (GPU_MODE === 'd3d11' ? 'real' : 'stub')).toLowerCase() === 'real';
+const alphaDir = resolve(repo, 'scratch/alpha');
+mkdirSync(alphaDir, { recursive: true });
+async function alphaViewport(vp) {
+  if (vp === 'mobile') {
+    await S('Emulation.setDeviceMetricsOverride', { width: 412, height: 915, deviceScaleFactor: 2.625, mobile: true });
+    await S('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  } else {
+    await S('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
+    await S('Emulation.setTouchEmulationEnabled', { enabled: false });
+  }
+}
+async function alphaShot(name) {
+  const r = await S('Page.captureScreenshot', { format: 'png' });
+  writeFileSync(join(alphaDir, name + '.png'), Buffer.from(r.data, 'base64'));
+}
+const mergeContrast = (list) => list.reduce((a, c) => ({ checked: a.checked + c.checked, min: Math.min(a.min, c.min), minAt: c.min < a.min ? c.minAt : a.minAt, failures: a.failures.concat(c.failures) }), { checked: 0, min: 99, minAt: '', failures: [] });
+const contrastExpr = (stage) => 'window.__probe.contrast(' + ALPHA_MIN + (stage ? ', ' + JSON.stringify(stage) : '') + ')';
+const pressKey = async (key, code, vk, text) => {
+  await S('Input.dispatchKeyEvent', Object.assign({ type: 'keyDown', key, code, windowsVirtualKeyCode: vk }, text ? { text } : {}));
+  await S('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: vk });
+};
+// Real pointer input at a viewport point: it lands on whatever is there (a rail, or the stage frame).
+async function clickAt(x, y) {
+  for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
+    await S('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 });
+  }
+}
+// The rails' CSS transitions run on the compositor: the main thread only sees their progress when it
+// produces frames, so a computed style read after a plain sleep can still show the first frame. This
+// drives frames until the element has no running transition and returns the time that took (-1: never).
+const settle = (sel) => evaluate(`(async () => {
+  const el = document.querySelector(${JSON.stringify(sel)}); const t0 = performance.now(); let quiet = 0;
+  while (performance.now() - t0 < 2500) {
+    await new Promise((r) => requestAnimationFrame(r));
+    quiet = el.getAnimations().length === 0 ? quiet + 1 : 0;
+    if (quiet >= 2) return Math.round(performance.now() - t0);
+  }
+  return -1;
+})()`);
+// A click on the stage leaves keyboard focus in the frame; this gives it back to the deck document.
+const focusDeck = () => evaluate('(() => { const a = document.activeElement; if (a && a !== document.body && a.blur) a.blur(); window.focus(); return document.activeElement === document.body; })()');
+// Zone A nodes whose identity must survive every stage / HUD / focus change (nothing unmounts or reloads).
+const setAlphaRefs = () => evaluate(`window.__alphaRefs = { rail: document.getElementById('leftPlayerRail'), suno: document.getElementById('sunoEmbedFrame'), audio: document.getElementById('nativeAudioPlayer'), cueFrame: document.getElementById('sunoPreCueFrame'), cue: document.getElementById('preCueSlot'), queue: document.getElementById('queueListContainer'), hist: document.getElementById('historyListContainer'), add: document.getElementById('addTrackSection'), sunoSrc: document.getElementById('sunoEmbedFrame').getAttribute('src'), stageSrc: document.getElementById('zur-stage-frame').getAttribute('src') }; true`);
+// Rails: geometry, skin, pointer-events, fit and clipping.
+const RAILS_EXPR = `(() => {
+  const q = (s) => document.querySelector(s);
+  const box = (el) => { const r = el.getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), r: Math.round(r.right), b: Math.round(r.bottom) }; };
+  const vw = document.documentElement.clientWidth, vh = innerHeight;
+  const left = q('#leftPlayerRail'), right = q('#rightPlaylistRail'), frame = q('#zur-stage-frame');
+  const cl = getComputedStyle(left), cr = getComputedStyle(right);
+  const L = box(left), Rt = box(right);
+  const mid = document.elementFromPoint(vw / 2, vh / 2);
+  // Controls the Left Player must show without scrolling from 900px up.
+  const must = ['#btnStageToggle', '#btnZurHud', '#btnStageFocus', '#btnReset', '#preCueSlot', '#btnAutoToggle', '#btnPauseResume', '#btnAdvanceNext', '#btnCopyChatLink', '#inputSunoUrl', '#btnFetchAndSubmit', '#btnChooseAudio'];
+  const player = ['#embedWrap', '#youtubeWrap', '#nativeAudioPlayer'].filter((s) => q(s).getClientRects().length > 0);
+  const outOfView = must.concat(player).filter((s) => { const el = q(s); if (!el || !el.getClientRects().length) return true; const b = el.getBoundingClientRect(); return b.left < 0 || b.top < 0 || b.right > vw + 0.5 || b.bottom > vh + 0.5; });
+  // Clipping: a control that leaves its rail, or a button whose label does not fit its box.
+  const clipped = [];
+  for (const rail of [left, right]) {
+    const rb = rail.getBoundingClientRect();
+    for (const el of rail.querySelectorAll('button, a, input, audio, iframe, h1, h2')) {
+      if (!el.getClientRects().length) continue;
+      const b = el.getBoundingClientRect();
+      const name = el.id || el.getAttribute('data-action') || el.tagName.toLowerCase();
+      if (b.left < rb.left - 0.5 || b.right > rb.right + 0.5) clipped.push(name + ' leaves its rail');
+      else if (el.tagName === 'BUTTON' && el.scrollWidth > el.clientWidth + 1) clipped.push(name + ' label ' + el.scrollWidth + '>' + el.clientWidth);
+    }
+  }
+  return { vw, vh, left: L, right: Rt, player,
+    leftCss: { position: cl.position, maxHeight: cl.maxHeight, transform: cl.transform, pointer: cl.pointerEvents, bg: cl.backgroundColor, seam: cl.borderTopWidth + ' ' + cl.borderTopColor, backdrop: cl.backdropFilter, gap: cl.rowGap, overflowY: left.scrollHeight - left.clientHeight },
+    rightCss: { position: cr.position, maxHeight: cr.maxHeight, transform: cr.transform, pointer: cr.pointerEvents, bg: cr.backgroundColor, seam: cr.borderTopWidth + ' ' + cr.borderTopColor, backdrop: cr.backdropFilter, opacity: cr.opacity },
+    shellPointer: getComputedStyle(q('#deckMain')).pointerEvents, framePointer: getComputedStyle(frame).pointerEvents,
+    centre: mid ? (mid.id || mid.tagName.toLowerCase()) : null,
+    overlap: !(L.r <= Rt.x || Rt.r <= L.x || L.b <= Rt.y || Rt.b <= L.y),
+    topBar: !!q('body > header, .deck-header'), gridMain: /grid/.test(getComputedStyle(q('#deckMain')).display),
+    overflowX: document.documentElement.scrollWidth - vw, outOfView, clipped };
+})()`;
+function railsOk(vp, g) {
+  const seam = '1px rgba(212, 175, 55, 0.24)';
+  const common = g.leftCss.bg === 'rgba(8, 9, 13, 0.86)' && g.rightCss.bg === 'rgba(8, 9, 13, 0.78)' && g.leftCss.seam === seam && g.rightCss.seam === seam &&
+    g.leftCss.backdrop === 'none' && g.rightCss.backdrop === 'none' && g.leftCss.gap === '8px' &&
+    g.shellPointer === 'none' && g.leftCss.pointer === 'auto' && g.rightCss.pointer === 'auto' && g.framePointer === 'auto' &&
+    !g.overlap && !g.topBar && !g.gridMain && g.overflowX <= 0 && g.clipped.length === 0;
+  if (vp === 'mobile') {
+    // Stacked: each rail calc(100vw - 24px) wide, 12px in, the Playlist below the Player.
+    return common && g.leftCss.position !== 'fixed' && g.rightCss.position !== 'fixed' && g.left.x === 12 && g.right.x === 12 &&
+      g.left.w === g.vw - 24 && g.right.w === g.vw - 24 && g.right.y >= g.left.b;
+  }
+  return common && g.leftCss.position === 'fixed' && g.rightCss.position === 'fixed' &&
+    g.left.x === 12 && g.left.y === 12 && g.left.w === 304 && g.right.r === g.vw - 12 && g.right.y === 12 && g.right.w === 304 &&
+    g.leftCss.maxHeight === (g.vh - 24) + 'px' && g.rightCss.maxHeight === (g.vh - 24) + 'px' && g.left.b <= g.vh - 12 && g.right.b <= g.vh - 12 &&
+    g.leftCss.overflowY <= 0 && g.outOfView.length === 0 && g.centre === 'zur-stage-frame';
+}
+const railsLabel = (vp) => vp === 'mobile'
+  ? 'rails stack below 900px: each calc(100vw - 24px) wide, 0 overlap, 0 clipping, 0 horizontal overflow; shell pointer-events none, rails auto'
+  : 'edge rails: Left Player fixed left 12 / top 12 / 304px, Right Playlist fixed right 12 / top 12 / 304px, max-height calc(100vh - 24px), 8px gaps, smoked obsidian + 1px seam, no top bar / grid; every Left Player control in view without scrolling; shell pointer-events none, rails auto, screen centre hits #zur-stage-frame; 0 overlap, 0 clipping';
+// ZUR's HUD as the deck sees it, the Left Player's place, and Zone A DOM identity.
+const HUD_EXPR = `(() => {
+  const frame = document.getElementById('zur-stage-frame'); const left = document.getElementById('leftPlayerRail');
+  let hud = 'x-origin';
+  try {
+    const d = frame.contentDocument;
+    if (d) {
+      const p = d.querySelector('.control-hud');
+      const r = p ? p.getBoundingClientRect() : null;
+      hud = p ? { shown: p.getClientRects().length > 0, hidden: p.classList.contains('is-hidden'), rect: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)], embed: d.documentElement.dataset.embed || '', profile: d.documentElement.dataset.profile || '' } : 'no-hud';
+    }
+  } catch (e) { hud = 'x-origin'; }
+  const r = left.getBoundingClientRect(); const z = window.__aiuDeck.zur(); const R = window.__alphaRefs;
+  const sameDom = !!R && R.rail === left && R.suno === document.getElementById('sunoEmbedFrame') && R.audio === document.getElementById('nativeAudioPlayer') && R.cueFrame === document.getElementById('sunoPreCueFrame') &&
+    R.cue === document.getElementById('preCueSlot') && R.add === document.getElementById('addTrackSection') && R.suno.isConnected && R.audio.isConnected && R.suno.getAttribute('src') === R.sunoSrc && frame.getAttribute('src') === R.stageSrc;
+  const mid = document.elementFromPoint(document.documentElement.clientWidth / 2, innerHeight / 2);
+  return { hud, open: z.hudOpen, same: z.sameOrigin, watching: z.watching, bodyOpen: document.body.classList.contains('zur-hud-open'), pressed: document.getElementById('btnZurHud').getAttribute('aria-pressed'),
+    transform: getComputedStyle(left).transform, at: [Math.round(r.left), Math.round(r.top)], maxHeight: getComputedStyle(left).maxHeight, sameDom, centre: mid ? (mid.id || mid.tagName.toLowerCase()) : null };
+})()`;
+// Same-origin stage: ZUR's .control-hud is hidden once on frame load, then followed by a MutationObserver.
+// A real click on the stage (>= 900px: the screen centre is free) or the ZUR HUD pill opens it, and the
+// Left Player moves by translate3d(276px, 28px, 0); closing brings it back. Below 900px nothing shifts.
+async function zurHudChecks(G, vp, tag, shotName) {
+  const wide = vp !== 'mobile';
+  const size = await evaluate('({ w: document.documentElement.clientWidth, h: innerHeight })');
+  const cx = Math.round(size.w / 2), cy = Math.round(size.h / 2);
+  const hudSeen = (s) => !!s.hud && typeof s.hud === 'object';
+  const closed = (s) => hudSeen(s) && !s.hud.shown && s.hud.hidden && !s.open && !s.bodyOpen && s.pressed === 'false' && s.transform === 'none' && s.sameDom === true && (!wide || (s.at[0] === 12 && s.at[1] === 12));
+  const opened = (s) => hudSeen(s) && s.hud.shown && !s.hud.hidden && s.open && s.bodyOpen && s.pressed === 'true' && s.sameDom === true &&
+    (wide ? s.transform === HUD_SHIFT && s.at[0] === 12 + 276 && s.at[1] === 12 + 28 && s.maxHeight === (size.h - 52) + 'px' : s.transform === 'none');
+  // After an input: wait for the deck to see the HUD state, let the Left Player's transition finish, sample.
+  const sample = async (open) => {
+    const t0 = Date.now();
+    const seen = await until('window.__aiuDeck.zur().hudOpen === ' + open, 2500);
+    const seenMs = Date.now() - t0;
+    const settleMs = await settle('#leftPlayerRail');
+    return Object.assign(await evaluate(HUD_EXPR), { seen, seenMs, settleMs });
+  };
+  const timely = (s) => s.seen && s.seenMs < 1000 && s.settleMs >= 0 && s.settleMs < 1000;
+  const boot = await evaluate(HUD_EXPR);
+  check(G, tag + '1 same-origin stage: ZUR .control-hud collapsed on frame load (stage boots clean), MutationObserver attached, Left Player at rest',
+    boot.same && boot.watching && closed(boot) && boot.hud.embed === '', boot);
+  if (wide) {
+    await clickAt(cx, cy);
+    const o1 = await sample(true);
+    if (shotName) await alphaShot(shotName);
+    await clickAt(cx, cy);
+    const c1 = await sample(false);
+    check(G, tag + '2 centre click reaches #zur-stage-frame and toggles ZUR HUD; Left Player shifts by translate3d(276px, 28px, 0) and returns to (0, 0); Zone A DOM identity === true',
+      boot.centre === 'zur-stage-frame' && opened(o1) && timely(o1) && o1.centre === 'zur-stage-frame' && closed(c1) && timely(c1), { open: o1, closed: c1 });
+  }
+  await click('#btnZurHud');
+  const o2 = await sample(true);
+  if (shotName && !wide) await alphaShot(shotName);
+  await click('#btnZurHud');
+  const c2 = await sample(false);
+  check(G, tag + '3 ZUR HUD pill works ZUR\'s own HUD toggle (' + (wide ? 'Left Player shifts and returns' : 'no shift below 900px') + '); Zone A DOM identity === true',
+    opened(o2) && timely(o2) && closed(c2) && timely(c2), { open: o2, closed: c2 });
+  await focusDeck();
+  await evaluate('window.scrollTo(0, 0); true');
+}
+const AUDIT_EXPR = `(async () => {
+  const nonNone = [];
+  for (const el of document.querySelectorAll('*')) {
+    const cs = getComputedStyle(el);
+    const v = cs.backdropFilter || cs.webkitBackdropFilter || 'none';
+    if (v !== 'none') nonNone.push(el.tagName.toLowerCase() + (el.id ? '#' + el.id : ''));
+  }
+  const urls = new Set();
+  const walk = (rules, base) => {
+    for (const r of rules) {
+      if (r.cssRules) walk(r.cssRules, base);
+      const t = r.style ? r.style.cssText : '';
+      for (const m of t.matchAll(/url\\(\\s*["']?([^"')]+)["']?\\s*\\)/g)) if (!/^data:/.test(m[1])) urls.add(new URL(m[1], base).href);
+    }
+  };
+  for (const sh of document.styleSheets) { try { walk(sh.cssRules, sh.href || location.href); } catch (e) { /* cross-origin sheet */ } }
+  const fetched = [];
+  for (const u of urls) { const r = await fetch(u, { cache: 'no-store' }); fetched.push({ url: u.replace(location.origin, ''), status: r.status }); }
+  const svgs = [...document.querySelectorAll('svg')];
+  const html = getComputedStyle(document.documentElement);
+  const body = getComputedStyle(document.body);
+  let idb = 'n/a';
+  try { idb = indexedDB.databases ? (await indexedDB.databases()).map((d) => d.name).join(',') || 'none' : 'n/a'; } catch (e) { idb = 'error'; }
+  return {
+    backdropNonNone: nonNone, headerBackdrop: getComputedStyle(document.querySelector('header')).backdropFilter,
+    urls: fetched, svgCount: svgs.length,
+    svgBad: svgs.filter((s) => getComputedStyle(s).pointerEvents !== 'none' || s.getAttribute('aria-hidden') !== 'true').length,
+    htmlBg: html.backgroundColor, bodyBg: body.backgroundColor, bodyImage: body.backgroundImage.slice(0, 120),
+    nums: body.fontVariantNumeric, overflow: document.documentElement.scrollWidth - innerWidth, idb
+  };
+})()`;
+const HIT_EXPR = (sel) => `(() => {
+  const el = document.querySelector(${JSON.stringify(sel)});
+  if (!el) return 'missing';
+  el.scrollIntoView({ block: 'center' });
+  const r = el.getBoundingClientRect();
+  const t = document.elementFromPoint(r.left + r.width / 2, r.top + Math.min(r.height / 2, 18));
+  return !!t && (t === el || el.contains(t));
+})()`;
+const ZONE_A_TARGETS = ['#btnStageToggle', '#btnZurHud', '#btnStageFocus', '#btnAdvanceNext', '#btnCopyChatLink', '#embedWrap', '#preCueSlot', '#nativeAudioPlayer', '#inputSunoUrl', '#btnChooseAudio'];
+async function zoneAHits() {
+  // #nativeAudioPlayer only shows for local files; unhide it for the probe so its stacking is measured too.
+  await evaluate('document.getElementById("nativeAudioPlayer").classList.remove("hidden"); true');
+  const out = {};
+  for (const sel of ZONE_A_TARGETS) out[sel] = await evaluate(HIT_EXPR(sel));
+  await evaluate('document.getElementById("nativeAudioPlayer").classList.add("hidden"); window.scrollTo(0, 0); true');
+  return out;
+}
+const COPY_SPY = `(() => {
+  window.__copyRec = [];
+  try {
+    Object.defineProperty(navigator.clipboard, 'writeText', { configurable: true, value: function (t) { window.__copyRec.push(['writeText', String(t)]); return Promise.resolve(); } });
+  } catch (e) { window.__copyRec.push(['spy-failed', String(e)]); }
+  const ex = document.execCommand.bind(document);
+  document.execCommand = function (c) {
+    const a = document.activeElement;
+    if (c === 'copy') window.__copyRec.push(['execCommand', a && 'value' in a ? a.value : String(getSelection())]);
+    return ex.apply(document, arguments);
+  };
+  return true;
+})()`;
+const SYNC_COPY = (sel) => `(() => {
+  window.__copyRec.length = 0;
+  const b = document.querySelector(${JSON.stringify(sel)});
+  if (!b) return { missing: true };
+  const disabled = b.disabled;
+  b.click();
+  return { disabled, rec: window.__copyRec.slice(), text: b.textContent.trim(), copied: b.classList.contains('is-copied'), last: b.dataset.lastCopied || '' };
+})()`;
+const syncCopyOk = (r, url) => r && !r.missing && !r.disabled && /^https?:\/\//.test(url) && r.last === url && r.text === 'COPIED ✓' && r.copied &&
+  r.rec.some((x) => x[0] === 'writeText' && x[1] === url) && r.rec.some((x) => x[0] === 'execCommand' && x[1] === url);
+
+async function alphaDeckScenario(vp) {
+  const G = 'alpha-deck/' + vp;
+  phase = G + '/load';
+  await alphaViewport(vp);
+  await seed(); // N-1: v5.x deck state + legacy list keys + unrelated keys, written before this build loads
+  const seeded = seedState();
+  const expectIds = seeded.tracks.filter((t) => t.status !== 'incoming').map((t) => t.id + ':' + t.status);
+  const errBefore = errors.length;
+  const zurErrBefore = zurFrameErrors.length;
+  const zurBefore = zurLoads.length;
+  const badBefore = badResponses.length;
+  await navigate(BASE + 'index.html');
+  await sleep(ZUR_LIVE ? 5000 : 1000);
+  await installProbes();
+  await setAlphaRefs();
+  const contrast = [];
+  const bright = [];
+
+  // N-1 state intact (localStorage; the deck keeps nothing in IndexedDB)
+  const n1Expr = '(() => { const s = window.__aiuDeck.getState(); return { ids: s.tracks.map((t) => t.id + ":" + t.status), np: s.nowPlaying && s.nowPlaying.id, legacy: ' + JSON.stringify(Object.keys(LEGACY)) + '.map((k) => localStorage.getItem(k)), keep: ' + JSON.stringify(Object.keys(KEEP)) + '.map((k) => localStorage.getItem(k)), auto: window.__aiuDeck.autoNext(), autoKey: localStorage.getItem("aiu_auto_next_v2") }; })()';
+  const n1ok = (n) => JSON.stringify(n.ids) === JSON.stringify(expectIds) && n.np === 'trk_seed_0' &&
+    n.legacy.every((v, i) => v === LEGACY[Object.keys(LEGACY)[i]]) && n.keep.every((v, i) => v === KEEP[Object.keys(KEEP)[i]]) && n.auto === false && n.autoKey === null;
+  const n1 = await evaluate(n1Expr);
+  const frames0 = await evaluate('[...document.querySelectorAll("iframe")].map((f) => f.id + "=" + f.getAttribute("src"))');
+  check(G, 'n1 N-1 queue / history / legacy keys restored intact; Auto-Next OFF (aiu_auto_next_v2 unset); no autoplay on load',
+    n1ok(n1) && frames0.every((s) => !/autoplay=1/.test(s)) && embedLoads.every((e) => !/autoplay=1/.test(e.url) || !e.phase.startsWith(G)), { ids: n1.ids, auto: n1.auto, frames: frames0 });
+
+  // Stage frame + zones + palette
+  const stage = await evaluate(`(() => {
+    const f = document.getElementById('zur-stage-frame'); const cs = getComputedStyle(f); const r = f.getBoundingClientRect();
+    const za = getComputedStyle(document.getElementById('leftPlayerRail'));
+    const zb = getComputedStyle(document.getElementById('rightPlaylistRail'));
+    let doc = 'x-origin';
+    try { const d = f.contentDocument; doc = d ? d.location.href : 'x-origin'; } catch (e) { doc = 'x-origin'; }
+    return { src: f.getAttribute('src'), allow: f.getAttribute('allow'), ariaHidden: f.getAttribute('aria-hidden'), doc, position: cs.position, z: cs.zIndex, pointer: cs.pointerEvents,
+      rect: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)], vw: document.documentElement.clientWidth, vh: document.documentElement.clientHeight, visibility: cs.visibility,
+      zoneA: { zone: document.getElementById('leftPlayerRail').dataset.zone, z: za.zIndex, bg: za.backgroundColor, seam: za.borderTopColor, seamW: za.borderTopWidth, bevel: /inset/.test(za.boxShadow) },
+      zoneB: { zone: document.getElementById('rightPlaylistRail').dataset.zone, z: zb.zIndex, bg: zb.backgroundColor, seam: zb.borderTopColor, seamW: zb.borderTopWidth, bevel: /inset/.test(zb.boxShadow) },
+      pillsShown: document.getElementById('zurPills').getClientRects().length + [...document.querySelectorAll('#zurPills *')].filter((e) => e.getClientRects().length).length,
+      helpers: typeof window.__aiuDeck.sendZurCommand };
+  })()`);
+  check(G, 's1 ZUR stage iframe: ZUR\'s own page (no #embed=stage), same origin on 127.0.0.1:8765, allow="' + ZUR_ALLOW + '", fixed inset 0, z-index 0, takes pointer input',
+    stage.src === ZUR_DEFAULT && !/embed=stage/.test(stage.src + stage.doc) && (PORT !== 8765 || stage.doc.startsWith(ZUR_LOCAL)) && stage.allow === ZUR_ALLOW && stage.ariaHidden === null &&
+    stage.position === 'fixed' && stage.z === '0' && stage.pointer === 'auto' &&
+    stage.rect[0] === 0 && stage.rect[1] === 0 && stage.rect[2] === stage.vw && stage.rect[3] === stage.vh && stage.visibility === 'visible' && zurLoads.length > zurBefore,
+    Object.assign({}, stage, { zoneA: undefined, zoneB: undefined, zurRequests: zurLoads.length - zurBefore }));
+  check(G, 's2 Zone A = Left Player z 20 rgba(8,9,13,0.86) / Zone B = Right Playlist z 15 rgba(8,9,13,0.78), 1px rgba(212,175,55,0.24) Kintsugi seams, inset bevel',
+    stage.zoneA.zone === 'A' && stage.zoneB.zone === 'B' && stage.zoneA.z === '20' && stage.zoneA.bg === 'rgba(8, 9, 13, 0.86)' && stage.zoneB.z === '15' && stage.zoneB.bg === 'rgba(8, 9, 13, 0.78)' &&
+    stage.zoneA.seam === 'rgba(212, 175, 55, 0.24)' && stage.zoneB.seam === 'rgba(212, 175, 55, 0.24)' && stage.zoneA.seamW === '1px' && stage.zoneB.seamW === '1px' && stage.zoneA.bevel && stage.zoneB.bevel,
+    { zoneA: stage.zoneA, zoneB: stage.zoneB });
+  check(G, 's2b STAGE / CHILL / CLUB / CHAOS / NEXT LOOK / HOLD pills are not rendered; the zur:command helper stays', stage.pillsShown === 0 && stage.helpers === 'function', { rendered: stage.pillsShown, sendZurCommand: stage.helpers });
+
+  const audit = await evaluate(AUDIT_EXPR);
+  check(G, 's3 zero blur (every element backdropFilter === "none"), html/body #050608, tabular-nums, every CSS url() 200, decorative SVGs inert, 0 horizontal overflow',
+    audit.backdropNonNone.length === 0 && audit.headerBackdrop === 'none' && audit.htmlBg === 'rgb(5, 6, 8)' && audit.bodyBg === 'rgb(5, 6, 8)' &&
+    /tabular-nums/.test(audit.nums) && audit.urls.length > 0 && audit.urls.every((u) => u.status === 200) && audit.svgCount >= 8 && audit.svgBad === 0 && audit.overflow <= 0,
+    audit);
+
+  // Edge rails + click-through centre. Measured with the Suno player, then with #nativeAudioPlayer in its place.
+  const rails = await evaluate(RAILS_EXPR);
+  await evaluate('document.getElementById("embedWrap").classList.add("hidden"); document.getElementById("nativeAudioPlayer").classList.remove("hidden"); true');
+  const railsAudio = await evaluate(RAILS_EXPR);
+  await evaluate('document.getElementById("embedWrap").classList.remove("hidden"); document.getElementById("nativeAudioPlayer").classList.add("hidden"); true');
+  check(G, 'r1 ' + railsLabel(vp), railsOk(vp, rails) && railsOk(vp, railsAudio) && rails.player.join() === '#embedWrap' && railsAudio.player.join() === '#nativeAudioPlayer',
+    Object.assign({}, rails, { withNativeAudio: { left: railsAudio.left, overflowY: railsAudio.leftCss.overflowY, outOfView: railsAudio.outOfView, clipped: railsAudio.clipped } }));
+  const gpu = await evaluate(`(() => { try { const c = document.createElement('canvas'); const gl = c.getContext('webgl2') || c.getContext('webgl'); if (!gl) return 'no-webgl'; const ext = gl.getExtension('WEBGL_debug_renderer_info'); return String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)); } catch (e) { return 'error: ' + e.message; } })()`);
+  check(G, 'g GPU path ' + (GPU_MODE === 'd3d11' ? 'ANGLE Direct3D 11' : 'software (--disable-gpu)'), GPU_MODE === 'd3d11' ? /D3D11/i.test(gpu) : true, { renderer: gpu });
+
+  contrast.push(await evaluate(contrastExpr()));
+  bright.push(await evaluate(contrastExpr(STAGE_BRIGHT)));
+  await evaluate('window.scrollTo(0, 0); true');
+  await sleep(ZUR_LIVE ? 1500 : 100);
+  await alphaShot('alpha-' + vp + '-stage');
+
+  // Zone A stays clickable over the stage
+  const hitsMain = await zoneAHits();
+  check(G, 'z1 Zone A (header pills, Suno embed, #nativeAudioPlayer, Up Next, transport, paste-add bar) receives pointer hits above the stage',
+    Object.values(hitsMain).every((v) => v === true), hitsMain);
+
+  // ZUR's native HUD in the same-origin stage frame (stub with ZUR's HUD contract)
+  phase = G + '/hud';
+  await zurHudChecks(G, vp, 'h', null);
+
+  // zur:command bridge (its pills are hidden, the helper stays): requestId, 250 ms cooldown, targetOrigin = new URL(frame.src).origin
+  phase = G + '/zur';
+  const pills = await evaluate(`(async () => {
+    window.__zurAcks.length = 0;
+    const send = window.__aiuDeck.sendZurCommand;
+    const before = window.__aiuDeck.zur();
+    const first = send('setMode', 'chill');
+    const second = send('setMode', 'club'); // inside 250 ms: dropped by the deck, mirroring the ZUR guard
+    const mid = window.__aiuDeck.zur();
+    await new Promise((r) => setTimeout(r, 320));
+    send('nextLook');
+    send('hold', true);
+    await new Promise((r) => setTimeout(r, 450));
+    const after = window.__aiuDeck.zur();
+    const out = { acks: window.__zurAcks.map((a) => ({ from: a.from, deckOrigin: a.deckOrigin, type: a.data && a.data.type, action: a.data && a.data.action, value: a.data && a.data.value, requestId: a.data && a.data.requestId })),
+      dropped: mid.dropped - before.dropped, sent: after.sent - before.sent, last: after.last, first: !!first, second: second };
+    send('hold', false); // release the hold again
+    return out;
+  })()`);
+  const ids = pills.acks.map((a) => a.requestId);
+  const pillsOk = pills.sent === 3 && pills.dropped === 1 && pills.first && pills.second === null && pills.last && pills.last.targetOrigin === ZUR_STAGE_ORIGIN &&
+    pills.acks.length === 3 && pills.acks.map((a) => a.action).join() === 'setMode,nextLook,hold' && pills.acks[0].value === 'chill' && pills.acks[2].value === true &&
+    pills.acks.every((a) => a.type === 'zur:command' && a.from === ZUR_STAGE_ORIGIN && a.deckOrigin === ORIGIN && typeof a.requestId === 'string' && a.requestId.length > 8) && new Set(ids).size === 3;
+  check(G, 'p1 sendZurCommand posts { type: "zur:command", action, value, requestId } to new URL(frame.src).origin; 2nd setMode inside 250 ms dropped; requestIds unique',
+    pillsOk, pills);
+  phase = G;
+
+  // COPY CHAT LINK: synchronous writeText + execCommand inside the click, canonical https:// link, 1.4 s COPIED
+  await evaluate(COPY_SPY);
+  const npUrl = 'https://suno.com/song/' + U(0);
+  const cNp = await evaluate(SYNC_COPY('#btnCopyChatLink'));
+  const qRow = await evaluate('(() => { const b = document.querySelector("#queueListContainer [data-action=copy-link]"); const t = b && window.__aiuDeck.getState().tracks.find((x) => x.id === b.dataset.id); return t ? window.__aiuDeck.getCanonicalShareUrl(t) : ""; })()');
+  const cQueue = await evaluate(SYNC_COPY('#queueListContainer [data-action="copy-link"]'));
+  await evaluate('document.getElementById("historyDrawer").open = true; true');
+  await click('#tabPlayed');
+  await sleep(150);
+  const pRow = await evaluate('(() => { const b = document.querySelector("#historyListContainer [data-action=copy-link]"); const t = b && window.__aiuDeck.getState().tracks.find((x) => x.id === b.dataset.id); return t ? window.__aiuDeck.getCanonicalShareUrl(t) : ""; })()');
+  const cPlayed = await evaluate(SYNC_COPY('#historyListContainer [data-action="copy-link"]'));
+  check(G, 'c1 COPY CHAT LINK on Now Playing / queue row / played row copies ^https?:// synchronously (clipboard.writeText + execCommand in the click)',
+    syncCopyOk(cNp, npUrl) && syncCopyOk(cQueue, qRow) && syncCopyOk(cPlayed, pRow), { nowPlaying: cNp, queue: cQueue, played: cPlayed });
+  await sleep(1550);
+  const reverted = await evaluate('(() => { const b = document.getElementById("btnCopyChatLink"); return { text: b.textContent.trim(), copied: b.classList.contains("is-copied") }; })()');
+  check(G, 'c2 COPIED flash reverts after 1.4 s', reverted.text === 'Copy Chat Link' && !reverted.copied, reverted);
+  contrast.push(await evaluate(contrastExpr()));
+  bright.push(await evaluate(contrastExpr(STAGE_BRIGHT)));
+  await evaluate('document.getElementById("historyDrawer").scrollIntoView({ block: "center" }); true');
+  await alphaShot('alpha-' + vp + '-played-drawer');
+
+  // Stage Focus via H: the Right Playlist (Zone B) slides right with transform / opacity / pointer-events; nothing unmounts
+  await setAlphaRefs();
+  await focusDeck();
+  await evaluate('window.scrollTo(0, 0); true');
+  await pressKey('h', 'KeyH', 72, 'h');
+  await sleep(350);
+  await settle('#rightPlaylistRail');
+  const focusExpr = `(() => {
+    const z = ['rightPlaylistRail'].map((id) => { const el = document.getElementById(id); const cs = getComputedStyle(el); const r = el.getBoundingClientRect(); return { id, opacity: cs.opacity, pointer: cs.pointerEvents, transform: cs.transform, display: cs.display, visibility: cs.visibility, inert: el.inert, connected: el.isConnected, left: Math.round(r.left) }; });
+    const R = window.__alphaRefs;
+    const left = document.getElementById('leftPlayerRail'); const lcs = getComputedStyle(left);
+    const same = R.rail === left && R.suno === document.getElementById('sunoEmbedFrame') && R.audio === document.getElementById('nativeAudioPlayer') && R.cueFrame === document.getElementById('sunoPreCueFrame') &&
+      R.cue === document.getElementById('preCueSlot') && R.queue === document.getElementById('queueListContainer') && R.hist === document.getElementById('historyListContainer') &&
+      R.add === document.getElementById('addTrackSection') && R.suno.getAttribute('src') === R.sunoSrc && document.getElementById('zur-stage-frame').getAttribute('src') === R.stageSrc;
+    return { on: document.body.classList.contains('stage-focus'), pressed: document.getElementById('btnStageFocus').getAttribute('aria-pressed'), zones: z, sameDom: same,
+      leftPlayer: { opacity: lcs.opacity, pointer: lcs.pointerEvents, transform: lcs.transform, inert: left.inert }, vw: document.documentElement.clientWidth, overflow: document.documentElement.scrollWidth - innerWidth };
+  })()`;
+  const focus = await evaluate(focusExpr);
+  check(G, 'f1 H slides the Right Playlist (Zone B) off to the right (opacity 0, transform, pointer-events none, inert, still mounted, past the viewport edge); Left Player stays put; Zone A / stage DOM identity unchanged; 0 horizontal overflow',
+    focus.on && focus.pressed === 'true' && focus.zones.every((z) => z.opacity === '0' && z.pointer === 'none' && z.transform !== 'none' && z.display !== 'none' && z.inert && z.connected && z.left >= focus.vw) &&
+    focus.leftPlayer.opacity === '1' && focus.leftPlayer.pointer === 'auto' && focus.leftPlayer.transform === 'none' && !focus.leftPlayer.inert && focus.sameDom && focus.overflow <= 0,
+    focus);
+  const hitsFocus = await zoneAHits();
+  check(G, 'f2 Zone A stays clickable in Stage Focus', Object.values(hitsFocus).every((v) => v === true), hitsFocus);
+  contrast.push(await evaluate(contrastExpr()));
+  bright.push(await evaluate(contrastExpr(STAGE_BRIGHT)));
+  await evaluate('window.scrollTo(0, 0); true');
+  await sleep(ZUR_LIVE ? 800 : 50);
+  await alphaShot('alpha-' + vp + '-focus');
+  await pressKey('h', 'KeyH', 72, 'h');
+  await sleep(300);
+  await settle('#rightPlaylistRail');
+  const unfocused = await evaluate(focusExpr);
+  // H inside a text field types "h" and leaves Stage Focus alone; Esc leaves Stage Focus outside inputs
+  await evaluate('(() => { const i = document.getElementById("inputSunoUrl"); i.value = ""; i.focus(); return true; })()');
+  await pressKey('h', 'KeyH', 72, 'h');
+  await sleep(150);
+  const typed = await evaluate('({ value: document.getElementById("inputSunoUrl").value, focus: document.body.classList.contains("stage-focus") })');
+  await evaluate('(() => { const i = document.getElementById("inputSunoUrl"); i.value = ""; i.blur(); return true; })()');
+  await click('#btnStageFocus');
+  await sleep(100);
+  await evaluate('if (document.activeElement) document.activeElement.blur(); true');
+  await pressKey('Escape', 'Escape', 27);
+  await sleep(300);
+  await settle('#rightPlaylistRail');
+  const afterEsc = await evaluate(focusExpr);
+  check(G, 'f3 H toggles back; H while typing only types; Esc exits Stage Focus; Right Playlist restored (opacity 1, no transform, not inert)',
+    !unfocused.on && unfocused.zones.every((z) => z.opacity === '1' && !z.inert) && typed.value === 'h' && !typed.focus && !afterEsc.on && afterEsc.zones.every((z) => z.opacity === '1' && z.pointer !== 'none' && z.transform === 'none' && !z.inert) && afterEsc.sameDom,
+    { unfocused: unfocused.on, typed, escExited: !afterEsc.on, zones: afterEsc.zones });
+
+  const n1b = await evaluate(n1Expr);
+  check(G, 'n2 N-1 queue still intact after focus / pill / copy actions (copies never write the deck state)', n1ok(n1b), { ids: n1b.ids });
+
+  // PLAYED Bridge: Copy All (https:// only, deduped) + atomic re-queue (one deck-state write, empty / dup guards)
+  const bridge = await evaluate(`(() => {
+    window.__copyRec.length = 0;
+    const all = document.getElementById('btnCopyAllPlayed');
+    const allDisabled = all.disabled;
+    all.click();
+    const rec = window.__copyRec.slice();
+    const copied = (rec.find((r) => r[0] === 'writeText') || [])[1] || '';
+    const execCopied = (rec.find((r) => r[0] === 'execCommand') || [])[1] || '';
+    const queued = () => window.__aiuDeck.getState().tracks.filter((t) => t.status === 'queued').map((t) => t.songUuid);
+    const w0 = window.__aiuDeck.persistWrites(); const q0 = queued();
+    document.getElementById('btnRequeueAllPlayed').click();
+    const w1 = window.__aiuDeck.persistWrites(); const q1 = queued();
+    document.getElementById('btnRequeueAllPlayed').click();
+    const w2 = window.__aiuDeck.persistWrites(); const q2 = queued();
+    return { allDisabled, copied, execCopied, w0, w1, w2, q0: q0.length, q1, q2: q2.length, toast: document.getElementById('deckToast').textContent.trim() };
+  })()`);
+  const lines = bridge.copied.split('\n');
+  const expectLines = ['https://suno.com/song/' + U(4), 'https://suno.com/song/' + U(5)];
+  check(G, 'b1 PLAYED Bridge Copy All copies only https:// links, oldest first, deduped (sync writeText + execCommand)',
+    !bridge.allDisabled && JSON.stringify(lines) === JSON.stringify(expectLines) && bridge.execCopied === bridge.copied && lines.every((l) => /^https:\/\//.test(l)) && new Set(lines).size === lines.length,
+    { lines });
+  check(G, 'b2 Re-queue All appends deduped Played songs in ONE deck-state write; a second press is guarded (0 writes, 0 dupes)',
+    bridge.w1 - bridge.w0 === 1 && bridge.q1.length === bridge.q0 + 2 && bridge.q1.slice(-2).join() === [U(4), U(5)].join() && bridge.w2 === bridge.w1 && bridge.q2 === bridge.q1.length && /already queued/.test(bridge.toast),
+    { writes: [bridge.w0, bridge.w1, bridge.w2], queued: [bridge.q0, bridge.q1.length, bridge.q2], toast: bridge.toast });
+  await evaluate('document.getElementById("historyDrawer").open = false; true');
+
+  // Stage OFF -> about:blank (remembered), Stage ON -> ZUR again. The HUD is opened first: Stage OFF must bring the Left Player back.
+  await evaluate('window.scrollTo(0, 0); true');
+  await click('#btnZurHud');
+  await sleep(300);
+  await settle('#leftPlayerRail');
+  const hudBeforeOff = await evaluate(HUD_EXPR);
+  await click('#btnStageToggle');
+  await sleep(300);
+  await settle('#leftPlayerRail');
+  const offExpr = `(() => ({ src: document.getElementById('zur-stage-frame').getAttribute('src'), off: document.body.classList.contains('stage-off'), pressed: document.getElementById('btnStageToggle').getAttribute('aria-pressed'), label: document.getElementById('btnStageToggle').textContent.trim(), pillsDisabled: [...document.querySelectorAll('#zurPills .zur-pill')].every((b) => b.disabled), hudDisabled: document.getElementById('btnZurHud').disabled, hudOpen: document.body.classList.contains('zur-hud-open') || window.__aiuDeck.zur().hudOpen, leftTransform: getComputedStyle(document.getElementById('leftPlayerRail')).transform, key: localStorage.getItem('aiu_zur_stage_v1'), visibility: getComputedStyle(document.getElementById('zur-stage-frame')).visibility, framePointer: getComputedStyle(document.getElementById('zur-stage-frame')).pointerEvents, send: window.__aiuDeck.sendZurCommand('nextLook') }))()`;
+  const off = await evaluate(offExpr);
+  contrast.push(await evaluate(contrastExpr()));
+  await evaluate('window.scrollTo(0, 0); true');
+  await alphaShot('alpha-' + vp + '-stage-off');
+  await navigate(BASE + 'index.html');
+  await sleep(700);
+  await installProbes();
+  const offReload = await evaluate(offExpr);
+  await click('#btnStageToggle');
+  await sleep(300);
+  const on = await evaluate(offExpr);
+  await sleep(500);
+  const onHud = await evaluate(HUD_EXPR);
+  check(G, 's4 Stage OFF loads about:blank (frame hidden and click-inert, ZUR HUD pill disabled, HUD state cleared, Left Player back at rest, no postMessage), survives reload; Stage ON restores the ZUR page with its HUD collapsed again',
+    hudBeforeOff.open && hudBeforeOff.bodyOpen &&
+    off.src === 'about:blank' && off.off && off.pressed === 'false' && off.label === 'Stage: OFF' && off.pillsDisabled && off.hudDisabled && !off.hudOpen && off.leftTransform === 'none' &&
+    off.key === 'off' && off.visibility === 'hidden' && off.framePointer === 'none' && off.send === null &&
+    offReload.src === 'about:blank' && offReload.off && offReload.hudDisabled && on.src === ZUR_DEFAULT && !on.off && on.key === 'on' && !on.pillsDisabled && !on.hudDisabled &&
+    onHud.same && onHud.watching && !onHud.open && !onHud.bodyOpen && onHud.hud && onHud.hud.hidden === true && onHud.transform === 'none',
+    { hudOpenBeforeOff: hudBeforeOff.open, off, offReload: offReload.src, on: on.src, onHud });
+
+  // ?zurUrl= override (local origin allowed), a cross-origin stage, and rejection of a non-https override
+  phase = G + '/override';
+  const localStage = ORIGIN + '/aiu-dj-player/__seed';
+  await navigate(BASE + 'index.html?zurUrl=' + encodeURIComponent(localStage));
+  await sleep(600);
+  await installProbes();
+  const ov = await evaluate('(() => { const src = document.getElementById("zur-stage-frame").getAttribute("src"); const sent = window.__aiuDeck.sendZurCommand("nextLook"); return { src, targetOrigin: sent && sent.targetOrigin }; })()');
+  // Cross-origin stage (the absolute fallback URL): ZUR's HUD cannot be read, so the ZUR HUD pill moves the Left Player itself.
+  await navigate(BASE + 'index.html?zurUrl=' + encodeURIComponent(ZUR_FALLBACK));
+  await sleep(700);
+  await installProbes();
+  await setAlphaRefs();
+  const x0 = await evaluate(HUD_EXPR);
+  const xSrc = await evaluate('(() => { const src = document.getElementById("zur-stage-frame").getAttribute("src"); const sent = window.__aiuDeck.sendZurCommand("nextLook"); return { src, targetOrigin: sent && sent.targetOrigin }; })()');
+  await click('#btnZurHud');
+  await sleep(200);
+  await settle('#leftPlayerRail');
+  const x1 = await evaluate(HUD_EXPR);
+  await click('#btnZurHud');
+  await sleep(200);
+  await settle('#leftPlayerRail');
+  const x2 = await evaluate(HUD_EXPR);
+  await navigate(BASE + 'index.html?zurUrl=' + encodeURIComponent('http://evil.example/stage'));
+  await sleep(500);
+  const ovBad = await evaluate('document.getElementById("zur-stage-frame").getAttribute("src")');
+  check(G, 's5 ?zurUrl= override loads as given (no #embed=stage) and posts to its own origin; non-https overrides fall back to the default stage',
+    ov.src === localStage && ov.targetOrigin === ORIGIN && xSrc.src === ZUR_FALLBACK && xSrc.targetOrigin === ZUR_ORIGIN && ovBad === ZUR_DEFAULT, { override: ov, crossOrigin: xSrc, rejected: ovBad });
+  check(G, 's6 cross-origin stage: ZUR HUD pill toggles the Left Player shift itself (' + (vp === 'mobile' ? 'state only below 900px' : 'translate3d(276px, 28px, 0) and back') + '); Zone A DOM identity === true',
+    x0.hud === 'x-origin' && !x0.same && !x0.watching && !x0.open && x0.transform === 'none' &&
+    x1.open && x1.bodyOpen && x1.pressed === 'true' && x1.transform === (vp === 'mobile' ? 'none' : HUD_SHIFT) && x1.sameDom === true &&
+    !x2.open && !x2.bodyOpen && x2.pressed === 'false' && x2.transform === 'none' && x2.sameDom === true, { boot: x0, open: x1, closed: x2 });
+  phase = G;
+  await navigate(BASE + 'index.html');
+  await sleep(500);
+  await installProbes();
+
+  const all = mergeContrast(contrast);
+  check(G, 'w1 text contrast >= 6.1:1 on every visible text node (stage, Played drawer, focus, stage off)',
+    all.failures.length === 0, { textNodesChecked: all.checked, minRatio: all.min, minAt: all.minAt, failures: all.failures.slice(0, 6) });
+  const allBright = mergeContrast(bright);
+  check(G, 'w2 text contrast >= 6.1:1 even with the brightest ZUR pixel (#DBDBDB) behind the alpha zones',
+    allBright.failures.length === 0, { textNodesChecked: allBright.checked, minRatio: allBright.min, minAt: allBright.minAt, failures: allBright.failures.slice(0, 6) });
+  const mine = errors.slice(errBefore);
+  const bad = badResponses.slice(badBefore);
+  check(G, 'a 0 console errors / 0 page errors / 0 404s on index.html', mine.length === 0 && bad.length === 0, mine.length || bad.length ? mine.slice(0, 5).concat(bad.slice(0, 5)) : 'console=0 page=0 404=0');
+  const zurErr = zurFrameErrors.slice(zurErrBefore);
+  check(G, 'a2 ZUR stage frame errors (' + (ZUR_LIVE ? 'live stage, reported' : 'stub') + ')', ZUR_LIVE ? true : zurErr.length === 0, zurErr.length ? zurErr.slice(0, 5) : 'none');
+}
+
+// The real sibling ZUR repo in the stage frame (same origin, served by the local server): boot, rails,
+// HUD toggle + Left Player shift, and 0 errors / 0 HTTP >= 400 across the deck and every ZUR file.
+async function alphaZurRealScenario(vp) {
+  const G = 'alpha-zur/' + vp;
+  phase = G;
+  await alphaViewport(vp);
+  await seed();
+  const errBefore = errors.length;
+  const zurErrBefore = zurFrameErrors.length;
+  const zurBefore = zurLoads.length;
+  const badBefore = badResponses.length;
+  zurLocalMode = 'real';
+  try {
+    const t0 = Date.now();
+    // ZUR compiles its shaders on the page's main thread (same origin): allow a long load.
+    const loaded = cdp.waitFor((m) => m.sessionId === sid && m.method === 'Page.loadEventFired', 90000, 'load deck + real ZUR');
+    await S('Page.navigate', { url: BASE + 'index.html' });
+    await loaded;
+    const attached = await until('(() => { const z = window.__aiuDeck && window.__aiuDeck.zur(); return !!z && z.sameOrigin && z.watching; })()', 60000);
+    await sleep(2500);
+    const bootMs = Date.now() - t0;
+    await installProbes();
+    await setAlphaRefs();
+    const info = await evaluate(`(() => {
+      const f = document.getElementById('zur-stage-frame'); let d = null;
+      try { d = f.contentDocument; } catch (e) { d = null; }
+      if (!d) return { doc: 'x-origin' };
+      const c = d.querySelector('canvas');
+      return { doc: d.location.href, src: f.getAttribute('src'), canvas: c ? [c.width, c.height] : null, embed: d.documentElement.dataset.embed || '', profile: d.documentElement.dataset.profile || '',
+        huds: d.querySelectorAll('.control-hud').length, hide: !!d.getElementById('btn-hide-hud'), stage: !!d.getElementById('stage') };
+    })()`);
+    const zurFiles = zurLoads.slice(zurBefore).length;
+    check(G, 'z0 real ZUR page in #zur-stage-frame: same origin from the local server, no #embed=stage, canvas + one .control-hud built, deck attached to it',
+      attached && info.src === ZUR_DEFAULT && String(info.doc).startsWith(ZUR_LOCAL) && !/embed=stage/.test(String(info.doc)) && info.embed === '' && !!info.canvas && info.huds === 1 && info.hide && info.stage && zurFiles > 1,
+      Object.assign({ bootMs, zurFiles }, info));
+    const gpu = await evaluate(`(() => { try { const c = document.createElement('canvas'); const gl = c.getContext('webgl2') || c.getContext('webgl'); if (!gl) return 'no-webgl'; const ext = gl.getExtension('WEBGL_debug_renderer_info'); return String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)); } catch (e) { return 'error: ' + e.message; } })()`);
+    check(G, 'g GPU path ' + (GPU_MODE === 'd3d11' ? 'ANGLE Direct3D 11' : 'software (--disable-gpu)'), GPU_MODE === 'd3d11' ? /D3D11/i.test(gpu) : true, { renderer: gpu });
+    const rails = await evaluate(RAILS_EXPR);
+    check(G, 'r1 ' + railsLabel(vp), railsOk(vp, rails), rails);
+    const audit = await evaluate(AUDIT_EXPR);
+    check(G, 's3 zero blur over the real stage (every deck element backdropFilter === "none"), 0 horizontal overflow',
+      audit.backdropNonNone.length === 0 && audit.headerBackdrop === 'none' && audit.overflow <= 0, { backdropNonNone: audit.backdropNonNone, headerBackdrop: audit.headerBackdrop, overflow: audit.overflow });
+    const contrast = [await evaluate(contrastExpr())];
+    const bright = [await evaluate(contrastExpr(STAGE_BRIGHT))];
+    await alphaShot('alpha-zur-' + vp + '-idle');
+    await zurHudChecks(G, vp, 'h', 'alpha-zur-' + vp + '-hud-open');
+    // Where ZUR's HUD really sits, against the shifted Left Player (reported, not gated).
+    await click('#btnZurHud');
+    await sleep(300);
+    await settle('#leftPlayerRail');
+    const geo = await evaluate(HUD_EXPR);
+    contrast.push(await evaluate(contrastExpr()));
+    bright.push(await evaluate(contrastExpr(STAGE_BRIGHT)));
+    await click('#btnZurHud');
+    await sleep(300);
+    await settle('#leftPlayerRail');
+    await focusDeck();
+    log('INFO ' + G + ' · real ZUR HUD rect [x, y, w, h] = ' + JSON.stringify(geo.hud && geo.hud.rect) + ' (' + (geo.hud && geo.hud.profile) + ' profile); Left Player at ' + JSON.stringify(geo.at) + ' while it is open');
+    const all = mergeContrast(contrast);
+    check(G, 'w1 text contrast >= 6.1:1 on every visible deck text node (HUD closed and open)',
+      all.failures.length === 0, { textNodesChecked: all.checked, minRatio: all.min, minAt: all.minAt, failures: all.failures.slice(0, 6) });
+    const allBright = mergeContrast(bright);
+    check(G, 'w2 text contrast >= 6.1:1 even with the brightest ZUR pixel (#DBDBDB) behind the rails',
+      allBright.failures.length === 0, { textNodesChecked: allBright.checked, minRatio: allBright.min, minAt: allBright.minAt, failures: allBright.failures.slice(0, 6) });
+    const keys = await evaluate('(() => { const s = window.__aiuDeck.getState(); return { tracks: s.tracks.length, np: s.nowPlaying && s.nowPlaying.id, deckKey: !!localStorage.getItem("aiu_a57_dj_deck_v2"), keep: localStorage.getItem("unrelated_app_key") }; })()');
+    check(G, 'n deck state untouched by the same-origin ZUR page (queue, Now Playing, unrelated keys)', keys.tracks === seedState().tracks.filter((t) => t.status !== 'incoming').length && keys.np === 'trk_seed_0' && keys.deckKey && keys.keep === 'keep-me', keys);
+    await sleep(400);
+    const mine = errors.slice(errBefore);
+    const zurErr = zurFrameErrors.slice(zurErrBefore);
+    const bad = badResponses.slice(badBefore);
+    check(G, 'a 0 console errors / 0 page errors / 0 HTTP >= 400 (deck page and every real ZUR file)', mine.length === 0 && zurErr.length === 0 && bad.length === 0,
+      mine.length || zurErr.length || bad.length ? { deck: mine.slice(0, 5), zur: zurErr.slice(0, 5), http: bad.slice(0, 8) } : 'console=0 page=0 http>=400: 0 (' + zurFiles + ' ZUR requests)');
+  } finally {
+    zurLocalMode = 'stub';
+    // Leave the ZUR page before the next scenario so its GPU work stops.
+    try { await navigate(BASE + '__seed'); } catch (err) { /* the next scenario navigates again */ }
+  }
+}
+
+async function alphaSubmitScenario(vp) {
+  const G = 'alpha-submit/' + vp;
+  phase = G;
+  await alphaViewport(vp);
+  await navigate(BASE + '__seed');
+  await evaluate('localStorage.clear(); true');
+  const errBefore = errors.length;
+  await navigate(BASE + 'submit.html');
+  await sleep(700);
+  await installProbes();
+  const audit = await evaluate(AUDIT_EXPR);
+  const noStage = await evaluate('!document.getElementById("zur-stage-frame") && !document.querySelector("iframe")');
+  check(G, 's1 solid #050608 (no image), zero blur (header backdropFilter none), every CSS url() 200, no stage frame, 0 overflow',
+    audit.htmlBg === 'rgb(5, 6, 8)' && audit.bodyBg === 'rgb(5, 6, 8)' && audit.bodyImage === 'none' && audit.backdropNonNone.length === 0 && audit.headerBackdrop === 'none' &&
+    audit.urls.every((u) => u.status === 200) && noStage && audit.overflow <= 0, Object.assign({ noStage }, audit));
+  const contrast = [await evaluate(contrastExpr())];
+  await alphaShot('alpha-submit-' + vp);
+  await evaluate('(() => { const el = document.getElementById("upUrl"); el.value = "https://evil.example/song/x"; el.dispatchEvent(new Event("input", { bubbles: true })); return true; })()');
+  await sleep(100);
+  contrast.push(await evaluate(contrastExpr()));
+  await evaluate('(() => { const el = document.getElementById("upUrl"); el.value = "https://suno.com/song/3f2a1b4c-5d6e-4f70-8a9b-0c1d2e3f4a5b"; el.dispatchEvent(new Event("input", { bubbles: true })); return true; })()');
+  await sleep(100);
+  contrast.push(await evaluate(contrastExpr()));
+  const all = mergeContrast(contrast);
+  check(G, 'w text contrast >= 6.1:1 (idle, error, ready-to-send)', all.failures.length === 0, { textNodesChecked: all.checked, minRatio: all.min, minAt: all.minAt, failures: all.failures.slice(0, 6) });
+  const mine = errors.slice(errBefore);
+  check(G, 'a 0 console errors / 0 page errors / 0 404s on submit.html', mine.length === 0, mine.length ? mine.slice(0, 5) : 'console=0 page=0 404=0');
+}
+
 // ---------- palette matrix ----------
 function paletteMatrix() {
   const surfaces = { '#14060A': 'surface-0', '#240A12': 'surface-1', '#330E1A': 'surface-2' };
@@ -1228,11 +1957,27 @@ function paletteMatrix() {
   rows.push(['v5.1 #FFFFFF on blood crimson top #B80D1E', ratio(hex('#FFFFFF'), hex('#B80D1E')), 6.1]);
   rows.push(['v5.1 #040405 on 24k gold #D4AF37', ratio(hex('#040405'), hex('#D4AF37')), 4.5]);
   rows.push(['v5.1 24k gold #F3D078 on obsidian #040405', ratio(hex('#F3D078'), hex('#040405')), 4.5]);
+  // ALPHA v5.1: zone tints composited over the #050608 page, and over the brightest ZUR pixel (#DBDBDB).
+  const over = (top, a, under) => top.map((v, i) => v * a + under[i] * (1 - a));
+  const page = hex('#050608');
+  const bright = [219, 219, 219];
+  const zoneA = (u) => over([11, 13, 19], 0.86, u);
+  const zoneB = (u) => over([8, 9, 13], 0.78, u);
+  rows.push(['ALPHA ink #F5F2EB on Zone A / page', ratio(hex('#F5F2EB'), zoneA(page)), 6.1]);
+  rows.push(['ALPHA muted #CFCAC0 on Zone B / page', ratio(hex('#CFCAC0'), zoneB(page)), 6.1]);
+  rows.push(['ALPHA floor muted #C8C3B8 on Zone B / page', ratio(hex('#C8C3B8'), zoneB(page)), 6.1]);
+  rows.push(['ALPHA muted #CFCAC0 on Zone B / brightest stage', ratio(hex('#CFCAC0'), zoneB(bright)), 6.1]);
+  rows.push(['ALPHA gold #F3CF7A on Zone B / brightest stage', ratio(hex('#F3CF7A'), zoneB(bright)), 6.1]);
+  rows.push(['ALPHA #090A0F on gold #D4AF37', ratio(hex('#090A0F'), hex('#D4AF37')), 6.1]);
+  rows.push(['ALPHA #090A0F on gold #F3CF7A', ratio(hex('#090A0F'), hex('#F3CF7A')), 6.1]);
+  rows.push(['ALPHA #FFFFFF on crimson #9E0B1A', ratio(hex('#FFFFFF'), hex('#9E0B1A')), 6.1]);
+  rows.push(['ALPHA guest Send #FFFFFF on #A8172F', ratio(hex('#FFFFFF'), hex('#A8172F')), 6.1]);
   for (const [label, r, need] of rows) check('palette', label + ' = ' + r.toFixed(2) + ':1 (need ' + need + ')', r >= need);
 }
 
 // ---------- main ----------
-const hardStop = setTimeout(() => { console.log('HARD STOP at 89s'); shutdown(124); }, 89000);
+const HARD_STOP_MS = Number(process.env.DECK_HARD_STOP_MS) || 230000;
+const hardStop = setTimeout(() => { console.log('HARD STOP at ' + Math.round(HARD_STOP_MS / 1000) + 's'); shutdown(124); }, HARD_STOP_MS);
 try {
   paletteMatrix();
   cdp = new CDP(await wsUrl());
@@ -1240,11 +1985,16 @@ try {
   await setupPage();
   log('chrome ready');
   for (const vp of ['desktop', 'mobile']) {
-    await deckScenario(vp);
-    await hostDropperScenario(vp);
-    await v5AfterpartyScenario(vp);
-    await v51KintsugiScenario(vp);
-    await submitScenario(vp);
+    if (ONLY !== 'alpha') {
+      await deckScenario(vp);
+      await hostDropperScenario(vp);
+      await v5AfterpartyScenario(vp);
+      await v51KintsugiScenario(vp);
+      await submitScenario(vp);
+    }
+    await alphaDeckScenario(vp);
+    await alphaSubmitScenario(vp);
+    if (ZUR_REAL) await alphaZurRealScenario(vp);
   }
 } catch (err) {
   check('harness', 'run completed', false, String(err && err.stack || err).slice(0, 600));
@@ -1252,8 +2002,8 @@ try {
 clearTimeout(hardStop);
 await sleep(300);
 const leaked = [...outbound.entries()].filter(([id]) => !pausedIds.has(id)).map(([, v]) => v);
-check('network', '0 leaked outbound requests (' + outbound.size + ' non-local requests seen, all intercepted; ' + workerCalls.length + ' mocked Worker, ' + externalBlocked.length + ' blocked third-party)', leaked.length === 0, leaked.length ? leaked.slice(0, 8) : 'leaked=0');
+check('network', '0 leaked outbound requests (' + outbound.size + ' non-local requests seen, all intercepted; ' + workerCalls.length + ' mocked Worker, ' + externalBlocked.length + ' blocked third-party, ' + zurLoads.filter((z) => !z.local).length + ' github.io ZUR stage ' + (ZUR_LIVE ? 'live' : 'stubbed') + ', ' + zurLoads.filter((z) => z.local === 'stub').length + ' local ZUR stubbed, ' + zurLoads.filter((z) => z.local === 'real').length + ' local ZUR files served)', leaked.length === 0, leaked.length ? leaked.slice(0, 8) : 'leaked=0');
 const failed = results.filter((r) => !r.pass);
-writeFileSync(resolve(repo, 'scratch/verify-results.json'), JSON.stringify({ at: new Date().toISOString(), results, errors, embedLoads, workerCalls: workerCalls.map((c) => Object.assign({}, c, { body: c.body && c.body.replace(/"pin":"\d{4}"/, '"pin":"••••"') })), externalBlocked, outbound: [...outbound.values()] }, null, 2));
+writeFileSync(resolve(repo, 'scratch/verify-results.json'), JSON.stringify({ at: new Date().toISOString(), gpu: GPU_MODE, only: ONLY || 'all', zurLive: ZUR_LIVE, zurReal: ZUR_REAL, results, errors, zurFrameErrors, badResponses, zurLoads, embedLoads, workerCalls: workerCalls.map((c) => Object.assign({}, c, { body: c.body && c.body.replace(/"pin":"\d{4}"/, '"pin":"••••"') })), externalBlocked, outbound: [...outbound.values()] }, null, 2));
 log('SUMMARY ' + (results.length - failed.length) + '/' + results.length + ' passed; errors=' + errors.length + '; worker calls=' + workerCalls.length + ' (mocked); third-party=' + externalBlocked.length + ' (blocked)');
 shutdown(failed.length ? 1 : 0);
