@@ -68,7 +68,7 @@ test('the deck links the manifest; both pages keep the Apple web-app metas and t
   // v4.2: the guest page has no manifest link, so installing it can't open the deck.
   assert.doesNotMatch(submitHtml, /rel="manifest"/);
   for (const html of [indexHtml, submitHtml]) {
-    assert.match(html, /<meta name="theme-color" content="#14060A"\s*\/?>/);
+    assert.match(html, /<meta name="theme-color" content="#050608"\s*\/?>/);
     assert.match(html, /<meta name="apple-mobile-web-app-capable" content="yes"\s*\/?>/);
     assert.match(html, /<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"\s*\/?>/);
     assert.match(html, /<meta name="apple-mobile-web-app-title" content="DJ Deck"\s*\/?>/);
@@ -83,8 +83,8 @@ test('manifest is a standalone portrait app with installable PNG icons', () => {
   assert.equal(manifest.scope, './');
   assert.equal(manifest.display, 'standalone');
   assert.equal(manifest.orientation, 'portrait');
-  assert.equal(manifest.background_color, '#14060A');
-  assert.equal(manifest.theme_color, '#14060A');
+  assert.equal(manifest.background_color, '#050608');
+  assert.equal(manifest.theme_color, '#050608');
   const anyIcons = manifest.icons.filter((icon) => icon.purpose === 'any');
   assert.deepEqual(anyIcons.map((icon) => icon.sizes).sort(), ['192x192', '512x512']);
   for (const icon of manifest.icons) {
@@ -115,7 +115,7 @@ test('service worker caches the app shell and leaves the Worker and Suno alone',
   }
 });
 
-test('v5.1: guest page stays locked down (no AIU/Underground); host deck carries AI: UNDERGROUND + AFTERPARTY HOST DECK + ON AIR + Stage Overlay', () => {
+test('v5.2: guest page stays locked down (no AIU/Underground); host deck carries AI: UNDERGROUND + AFTERPARTY HOST DECK + ON AIR + Stage Overlay', () => {
   const visibleBits = (html) => {
     const page = outsideCompiledCss(html).replace(/<script[\s\S]*?<\/script>/g, '');
     const text = page.replace(/<[^>]+>/g, ' ');
@@ -125,7 +125,7 @@ test('v5.1: guest page stays locked down (no AIU/Underground); host deck carries
   // Guest submit.html stays locked down with zero AIU/Underground branding
   assert.doesNotMatch(visibleBits(submitHtml), /aiu|aui|ai:\s*underground/i);
   assert.doesNotMatch(manifest.name + ' ' + manifest.short_name + ' ' + manifest.shortcuts.map((s) => s.name + ' ' + s.short_name).join(' '), /aiu|aui|underground/i);
-  // Host deck v5.1 broadcast header + new features
+  // Host deck v5.2 broadcast header + new features
   const deckPage = outsideCompiledCss(indexHtml);
   assert.match(deckPage, /AI: UNDERGROUND/);
   assert.match(deckPage, /AFTERPARTY HOST DECK/);
@@ -138,7 +138,7 @@ test('v5.1: guest page stays locked down (no AIU/Underground); host deck carries
   assert.match(deckPage, /id="btnExportSetlist"/);
   assert.match(deckPage, /id="btnSendSunoPlaylist"/);
   const themeCss = readFileSync(new URL('../theme.css', import.meta.url), 'utf8');
-  assert.match(themeCss, /url\("\.\/assets\/obsidian-bg\.webp"\)/);
+  assert.doesNotMatch(themeCss, /url\s*\(/i);
   assert.doesNotMatch(deckPage, /["'(]\/assets\//);
   assert.doesNotMatch(themeCss, /["'(]\/assets\//);
   assert.doesNotMatch(sw, /["'(]\/assets\//);
@@ -146,15 +146,15 @@ test('v5.1: guest page stays locked down (no AIU/Underground); host deck carries
   // Routing stays relative ./; storage write keys are isolated under aiu_beta_* with read-only aiu_* fallbacks.
   assert.equal(manifest.start_url, './index.html');
   assert.equal(manifest.scope, './');
-  assert.match(deckPage, /<title>DJ Deck v5\.1 BETA<\/title>/);
+  assert.match(deckPage, /<title>DJ Deck v5\.2 BETA<\/title>/);
   assert.match(indexHtml, /const STORAGE_KEY = 'aiu_beta_a57_dj_deck_v2';/);
   assert.match(indexHtml, /const LEGACY_STORAGE_KEY = 'aiu_a57_dj_deck_v2';/);
 });
 
-test('v5.1: shared theme, reset modal, Auto-Next default OFF, sw cache v8 + obsidian texture', () => {
+test('v5.2: shared theme, reset modal, Auto-Next default OFF, sw cache v9', () => {
   for (const html of [indexHtml, submitHtml]) assert.match(html, /<link rel="stylesheet" href="\.\/theme\.css" \/>/);
   const theme = readFileSync(new URL('../theme.css', import.meta.url), 'utf8');
-  for (const v of ['--surface-0: #14060A', '--surface-1: #240A12', '--surface-2: #330E1A', '--text: #F8F1E5', '--text-muted: #D4C2B8', '--crimson: #C81E3A', '--blue: #3B82F6', '--blue-strong: #2563EB', '--gold: #F5C451', '--gold-strong: #EAB308']) {
+  for (const v of ['--surface-0: #050608', '--surface-1: #110D1B', '--surface-2: #1C1528', '--text: #F8F6FA', '--text-muted: #D6CFE2', '--crimson: #9E142B', '--indigo: #2B1E5C', '--plum: #431D61']) {
     assert.ok(theme.includes(v), v);
   }
   assert.match(indexHtml, /id="btnReset"/);
@@ -163,9 +163,9 @@ test('v5.1: shared theme, reset modal, Auto-Next default OFF, sw cache v8 + obsi
   assert.match(indexHtml, /let autoAdvance = false;/);
   assert.match(indexHtml, /autoAdvance = lsGet\(SETTINGS\.autoNext\) === 'on';/);
   assert.match(indexHtml, /a\.loop = false;/);
-  assert.match(sw, /const CACHE = 'aiu-beta-deck-shell-v8';/);
+  assert.match(sw, /const CACHE = 'aiu-beta-deck-shell-v9';/);
   assert.match(sw, /key\.startsWith\('aiu-beta-deck-shell-'\) && key !== CACHE/);
-  assert.match(sw, /\.\/assets\/obsidian-bg\.webp/);
+  assert.doesNotMatch(sw, /obsidian-bg\.webp/);
 });
 
 test('v4.2: guest page has no way back to the deck and no developer wording', () => {
@@ -185,16 +185,16 @@ test('v4.2: guest page has no way back to the deck and no developer wording', ()
   assert.match(submitHtml, /'Sent! Your track is in the queue\.'/);
   assert.match(submitHtml, /id="upSend" type="submit" class="btn-send"/);
   assert.match(submitHtml, /id="upClear" type="button" class="btn-clear"/);
-  assert.match(submitHtml, /\.btn-send \{[^}]*background: #A8172F; color: #FFFFFF; border: 2px solid #F5C451;/);
-  assert.match(submitHtml, /\.btn-send:disabled \{[^}]*color: #D4C2B8;[^}]*opacity: 1;/);
-  assert.match(submitHtml, /\.btn-clear \{[^}]*border: 1px solid #3B82F6;/);
+  assert.match(submitHtml, /\.btn-send \{[^}]*background: var\(--crimson\); color: #FFFFFF; border: 1px solid #DE546E;/);
+  assert.match(submitHtml, /\.btn-send:disabled \{[^}]*color: var\(--text-muted\);[^}]*opacity: 1;/);
+  assert.match(submitHtml, /\.btn-clear \{[^}]*background: var\(--indigo\); color: var\(--text\); border: 1px solid var\(--plum-edge\);/);
   assert.match(uploader, /var LIVE = \{ suno: true, youtube: false, file: false \};/);
   assert.match(uploader, /Audio file uploads coming soon — paste a Suno link for now\./);
   assert.match(uploader, /YouTube links coming soon — paste a Suno link for now\./);
   assert.match(uploader, /URL\.revokeObjectURL\(previewUrl\)/);
 });
 
-test('v5.1 beta: relative ./ paths only (no hard-coded /aiu-dj-player-beta/ paths in the app files)', () => {
+test('v5.2 beta: relative ./ paths only (no hard-coded /aiu-dj-player-beta/ paths in the app files)', () => {
   const prodSubpath = new RegExp('/aiu-dj-' + 'player/');
   for (const [name, text] of [['index.html', indexHtml], ['submit.html', submitHtml], ['sw.js', sw], ['manifest.json', JSON.stringify(manifest)]]) {
     assert.doesNotMatch(text, /\/aiu-dj-player-beta\//, name);
@@ -252,7 +252,7 @@ test('v5.0: local-only PC host deck — zero guest UI, zero Pending, zero KV syn
   assert.match(page, /const LOOKUP_TIMEOUT_MS = 8000;/);
 });
 
-// ---------- ALPHA v5.1: Obsidian & Kintsugi edge rails over the ZUR stage (ZUR's own page, same origin) ----------
+// ---------- ALPHA v5.2: Obsidian & Kintsugi edge rails over the ZUR stage (ZUR's own page, same origin) ----------
 
 const themeText = readFileSync(new URL('../theme.css', import.meta.url), 'utf8');
 const buildTheme = readFileSync(new URL('./build-theme.mjs', import.meta.url), 'utf8');
@@ -279,27 +279,20 @@ test('alpha: CSS guard keeps custom CSS in theme.css, outside the generated Tail
   assert.match(buildTheme, /alpha-v51:end/);
 });
 
-test('alpha: zero-blur, alpha-only zones, Kintsugi seams, tabular numbers, every url() resolves', () => {
+test('alpha: zero-blur, alpha-only zones, Kintsugi seams, tabular numbers, zero CSS requests', () => {
   const alpha = themeText.slice(themeText.indexOf('/* alpha-v51:start */'));
   for (const [name, text] of [['theme.css', themeText], ['index.html', outsideCompiledCss(indexHtml)], ['submit.html', outsideCompiledCss(submitHtml)]]) {
     for (const m of text.matchAll(/backdrop-filter\s*:\s*([^;!}]+)/g)) assert.equal(m[1].trim(), 'none', name + ': backdrop-filter must be none');
     assert.doesNotMatch(text, /backdrop-blur/, name);
-    for (const m of text.matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/g)) {
-      const ref = m[1];
-      if (/^(data:|#)/.test(ref)) continue;
-      assert.match(ref, /^\.\//, name + ': url() must be relative ./ (' + ref + ')');
-      assert.ok(existsSync(new URL('../' + ref.slice(2), import.meta.url)), name + ': url() target missing: ' + ref);
-    }
+    const css = name === 'theme.css' ? text : [...text.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>| style="([^"]*)"/gi)].map(m => m[1] || m[2]).join('\n');
+    assert.doesNotMatch(css, /\burl\s*\(/i, name);
+    if (name !== 'theme.css') assert.doesNotMatch(tailwindBlock(name === 'index.html' ? indexHtml : submitHtml), /\burl\s*\(/i);
   }
-  // Smoked-obsidian rails: rgba(8, 9, 13, 0.78..0.86) with a 1px rgba(212, 175, 55, 0.24) seam.
-  assert.match(alpha, /--ax-zone-a: rgba\(8, 9, 13, 0\.86\);/);
-  assert.match(alpha, /--ax-zone-b: rgba\(8, 9, 13, 0\.78\);/);
-  assert.match(alpha, /--ax-seam: rgba\(212, 175, 55, 0\.24\);/);
-  assert.match(alpha, /\.kintsugi-panel \{[^}]*border: 1px solid var\(--ax-seam\);/);
-  assert.match(alpha, /html, body \{ background-color: #050608 !important; \}/);
-  assert.match(alpha, /body\.guest-obsidian \{ background-color: #050608 !important; background-image: none !important;/);
-  assert.match(alpha, /\.zone-a \{ z-index: 20; background-color: var\(--ax-zone-a\); \}/);
-  assert.match(alpha, /\.zone-b \{ z-index: 15; background-color: var\(--ax-zone-b\); \}/);
+  assert.match(alpha, /--ax-panel: rgba\(11, 8, 18, 0\.88\);/);
+  assert.match(alpha, /--ax-seam: rgba\(186, 46, 78, 0\.42\);/);
+  assert.match(alpha, /\.kintsugi-panel \{[^}]*background-color: var\(--ax-panel\);[^}]*border: 1px solid var\(--ax-seam\);/);
+  assert.match(alpha, /\.zone-a \{ z-index: 20;/);
+  assert.match(alpha, /\.zone-b \{ z-index: 15;/);
   assert.match(alpha, /font-variant-numeric: tabular-nums/);
   assert.match(alpha, /--ax-bevel: inset /);
   // Zone B (the Right Playlist rail) slides right with transform / opacity / pointer-events only.
@@ -309,14 +302,21 @@ test('alpha: zero-blur, alpha-only zones, Kintsugi seams, tabular numbers, every
   assert.match(collapse[1], /transform: translate3d\(calc\(100% \+ 24px\), 0, 0\);/);
   assert.match(collapse[1], /pointer-events: none;/);
   assert.doesNotMatch(collapse[1], /display|visibility|height/);
-  // Palette: ink, muted >= #C8C3B8, dark ink on gold.
-  assert.match(alpha, /--ax-ink: #F5F2EB;/);
-  assert.match(alpha, /--ax-ink-muted: #CFCAC0;/);
-  assert.match(alpha, /--ax-on-gold: #090A0F;/);
-  assert.match(alpha, /--ax-gold-hi: #F3CF7A;/);
 });
 
-test('alpha: edge rails, click-through centre, no top bar and no centre grid', () => {
+test('v5.2: contrast over a bright ZUR frame and on solid controls', () => {
+  const color = (key) => themeText.match(new RegExp('--' + key + ': #([0-9A-F]{6});'))[1].match(/../g).map(c => parseInt(c, 16));
+  const luma = rgb => rgb.reduce((sum, c, i) => {
+    const v = c / 255;
+    return sum + [0.2126, 0.7152, 0.0722][i] * (v <= 0.04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4);
+  }, 0);
+  const panel = [11, 8, 18].map(c => .88 * c + .12 * 219);
+  for (const [fg, bg] of [['text', panel], ['text-muted', panel], ['on-crimson', color('crimson')], ['on-indigo', color('indigo')], ['on-plum', color('plum')]]) {
+    assert.ok((luma(color(fg)) + .05) / (luma(bg) + .05) >= 8.1, fg);
+  }
+});
+
+test('v5.2: fixed broadcast bar, responsive rails and stage click-through', () => {
   const page = outsideCompiledCss(indexHtml);
   const alpha = themeText.slice(themeText.indexOf('/* alpha-v51:start */'));
   const rule = (css, selector) => {
@@ -330,24 +330,24 @@ test('alpha: edge rails, click-through centre, no top bar and no centre grid', (
   assert.match(rule(alpha, '.deck-rail'), /width: min\(100%, calc\(100vw - 24px\)\);/);
   assert.match(rule(alpha, '#zur-stage-frame'), /pointer-events: auto;/);
   assert.match(alpha, /body\.stage-off #zur-stage-frame \{ visibility: hidden; pointer-events: none; \}/);
-  // From 900px up: two fixed 304px rails, 12px from the edges; the Left Player shifts when ZUR's HUD opens.
+  assert.match(rule(alpha, '#zur-stage-frame'), /top: 44px;[^}]*height: calc\(100vh - 44px\);/);
+  assert.match(rule(alpha, '.deck-header'), /position: fixed;[^}]*height: 44px;[^}]*z-index: 30;[^}]*pointer-events: auto;/);
   const wideAt = alpha.indexOf('@media (min-width: 900px) {');
-  assert.notEqual(wideAt, -1, '900px breakpoint present');
-  const wide = alpha.slice(wideAt, alpha.indexOf('\n}\n', wideAt));
-  const fixed = rule(wide, '  .deck-rail');
-  for (const decl of ['position: fixed;', 'top: 12px;', 'width: 304px;', 'max-height: calc(100vh - 24px);', 'overflow-y: auto;']) {
-    assert.ok(fixed.includes(decl), '.deck-rail ' + decl);
-  }
-  assert.match(wide, /\.deck-rail-left \{ left: 12px; \}/);
-  assert.match(wide, /\.deck-rail-right \{ right: 12px; \}/);
-  assert.match(rule(wide, '  body.zur-hud-open .deck-rail-left'), /transform: translate3d\(418px, 28px, 0\);/);
-  assert.doesNotMatch(alpha.slice(0, wideAt), /zur-hud-open/, 'the HUD shift only applies from 900px up');
-  // Markup: no header bar, no two-column grid; one shell holding the two rails.
+  assert.notEqual(wideAt, -1);
+  const wide = alpha.slice(wideAt);
+  assert.match(rule(wide, '  .deck-rail'), /position: fixed;[^}]*top: 56px;[^}]*max-height: calc\(100vh - 68px\);[^}]*overflow-y: auto;/);
+  assert.match(wide, /left: 16px; width: clamp\(380px, 32vw, 430px\)/);
+  assert.match(wide, /right: 16px; width: clamp\(380px, 33vw, 446px\)/);
+  assert.match(wide, /body\.zur-hud-open \.deck-rail-left \{ transform: translate3d\(414px, 0, 0\);/);
+  assert.match(wide, /width < 1280px[\s\S]*body\.zur-hud-open \.zone-b \{[^}]*pointer-events: none/);
+  assert.match(wide, /min-width: 1280px[\s\S]*max-width: calc\(\(100vw - 462px\) \/ 2\)/);
+  assert.doesNotMatch(alpha.slice(0, wideAt), /zur-hud-open/);
+  assert.match(rule(alpha, '.deck-rail'), /gap: 10px;/);
+  assert.match(rule(alpha, '.deck-transport'), /flex-wrap: nowrap;/);
   assert.match(page, /<main id="deckMain" class="deck-shell">/);
-  assert.doesNotMatch(page + alpha, /deck-header/);
   assert.doesNotMatch(page, /<main[^>]*\b(?:lg:)?grid/);
   assert.match(page, /<body class="deck-obsidian stage-on min-h-screen /);
-  assert.match(page, /<div id="leftPlayerRail" data-rail="left" data-zone="A" class="deck-rail deck-rail-left kintsugi-panel [^"]*zone-a/);
+  assert.match(page, /<div id="leftPlayerRail" data-rail="left" data-zone="A" class="deck-rail deck-rail-left zone-a/);
   assert.match(page, /<div id="rightPlaylistRail" data-rail="right" data-zone="B" class="deck-rail deck-rail-right kintsugi-panel zone-b/);
   const leftAt = page.indexOf('id="leftPlayerRail"');
   const rightAt = page.indexOf('id="rightPlaylistRail"');
@@ -355,14 +355,22 @@ test('alpha: edge rails, click-through centre, no top bar and no centre grid', (
   assert.ok(leftAt !== -1 && rightAt > leftAt && mainEnd > rightAt, 'rails in order inside the shell');
   const left = page.slice(leftAt, rightAt);
   const right = page.slice(rightAt, mainEnd);
-  // Left Player header: badge + Stage ON/OFF + ZUR HUD + Focus (H) + Reset, in that order.
-  const head = /<header id="deckHeader" class="deck-rail-head">([\s\S]*?)<\/header>/.exec(left);
-  assert.ok(head, 'rail header inside the Left Player');
-  const headIds = [...head[1].matchAll(/<(?:h1|button)[^>]*?(?:id="(\w+)"|class="(deck-brand-badge)")/g)].map((m) => m[1] || m[2]);
-  assert.deepEqual(headIds, ['deck-brand-badge', 'btnStageToggle', 'btnZurHud', 'btnStageFocus', 'btnReset']);
-  assert.match(head[1], /<span aria-hidden="true">v5\.1 BETA<\/span>/);
+  const head = /<header id="deckHeader" class="deck-header">([\s\S]*?)<\/header>/.exec(page);
+  assert.ok(head && head.index < page.indexOf('<main'));
+  assert.deepEqual([...head[1].matchAll(/id="(\w+)"/g)].map(m => m[1]),
+    ['onAirPill', 'statusDot', 'statusText', 'syncChip', 'btnStageToggle', 'btnZurHud', 'btnStageFocus', 'btnReset']);
+  assert.match(head[1], />AIU<[\s\S]*AI: UNDERGROUND[\s\S]*AFTERPARTY HOST DECK[\s\S]*>ON AIR<[\s\S]*>v5\.2 BETA</);
   assert.match(head[1], />ZUR HUD<\/button>/);
   assert.match(head[1], />Focus \(H\)<\/button>/);
+  assert.equal((left.match(/<section [^>]*kintsugi-panel/g) || []).length, 2);
+  assert.match(left, /id="playbackSpeed" for="nativeAudioPlayer"/);
+  const drawer = /<details id="historyDrawer"([^>]*)>([\s\S]*?)<\/details>/.exec(right);
+  assert.ok(drawer);
+  assert.doesNotMatch(drawer[1], /\bopen\b/);
+  assert.match(drawer[2], /<summary[^>]*>[\s\S]*id="countPlayed"[\s\S]*id="countFailed"[\s\S]*DRAWER[\s\S]*<\/summary>/);
+  for (const id of ['tabPlayed', 'tabFailed', 'btnCopyAllPlayed', 'btnRequeueAllPlayed', 'historyListContainer']) {
+    assert.ok(drawer[2].includes('id="' + id + '"'));
+  }
   for (const id of ['nowPlayingSection', 'sunoEmbedFrame', 'nativeAudioPlayer', 'preCueSlot', 'btnAutoToggle', 'btnPauseResume', 'btnAdvanceNext', 'btnCopyChatLink', 'addTrackSection', 'inputSunoUrl', 'hostDropZone']) {
     assert.ok(left.includes('id="' + id + '"'), id + ' inside the Left Player rail');
   }
@@ -503,15 +511,15 @@ test('beta: shared-origin isolation (aiu_beta_* write keys, read-only aiu_* fall
     assert.doesNotMatch(text, /zur_state_/, name);
   }
   // Scoped cache eviction simulation: only stale aiu-beta-deck-shell-* caches are evicted.
-  const CACHE = 'aiu-beta-deck-shell-v8';
+  const CACHE = 'aiu-beta-deck-shell-v9';
   const shouldEvict = (key) => key.startsWith('aiu-beta-deck-shell-') && key !== CACHE;
-  assert.equal(shouldEvict('aiu-beta-deck-shell-v7'), true);
-  assert.equal(shouldEvict('aiu-beta-deck-shell-v8'), false);
+  assert.equal(shouldEvict('aiu-beta-deck-shell-v8'), true);
+  assert.equal(shouldEvict('aiu-beta-deck-shell-v9'), false);
   assert.equal(shouldEvict('aiu-deck-shell-v8'), false);
   assert.equal(shouldEvict('zur-stage-cache-v1'), false);
 });
 
-test('beta: service worker bumped to aiu-beta-deck-shell-v8, relative ./ shell, every shell file exists, 0 UTF-8 BOM', () => {
+test('beta: service worker bumped to aiu-beta-deck-shell-v9, relative ./ shell, every shell file exists, 0 UTF-8 BOM', () => {
   const shell = [...sw.matchAll(/'(\.\/[^']+)'/g)].map((m) => m[1]);
   assert.ok(shell.length >= 10, 'shell list parsed');
   for (const p of shell) assert.ok(existsSync(new URL('../' + p.slice(2), import.meta.url)), 'sw.js shell entry missing: ' + p);
